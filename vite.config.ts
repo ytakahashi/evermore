@@ -77,6 +77,7 @@ const architectureDependencyRules = [
           origin: 'external',
           source: [
             '@xterm/addon-fit',
+            '@xterm/addon-search',
             '@xterm/addon-unicode11',
             '@xterm/addon-web-links',
             '@xterm/xterm',

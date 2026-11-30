@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { FitAddon } from '@xterm/addon-fit';
+import { SearchAddon } from '@xterm/addon-search';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { Terminal } from '@xterm/xterm';
 import { terminalHostRegistry } from '../../terminal-host/terminalHostRegistry';
+import { paneSearchRegistry } from '../../terminal-search/paneSearchRegistry';
 import { useResizeObserver } from '../../hooks/useResizeObserver';
 import { DEFAULT_APP_SETTINGS } from '../../../../shared/settings-defaults';
 import { selectIsWorkspaceInteractive, useUiStore } from '../../stores/uiStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { attachCommandBlocks } from './command-blocks';
+import { TERMINAL_FIND_RESULT_LIMIT, TerminalFindController } from './terminal-find';
 import { terminalTheme } from './theme';
 
 export type PtyIdChangeReason = 'created' | 'exit' | 'unmount';
@@ -41,6 +44,7 @@ export function useTerminal(options: UseTerminalOptions): UseTerminalResult {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const terminalRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
+  const findControllerRef = useRef<TerminalFindController | null>(null);
   const ptyIdRef = useRef<string | null>(null);
   const initialOptionsRef = useRef(options);
   const initialCommandWrittenPtyIdsRef = useRef(new Set<string>());
@@ -178,6 +182,9 @@ export function useTerminal(options: UseTerminalOptions): UseTerminalResult {
       scrollback:
         useSettingsStore.getState().settings?.terminal.scrollback ??
         DEFAULT_APP_SETTINGS.terminal.scrollback,
+      // Find matches are marked on the scrollbar. FitAddon reserves `overviewRuler.width` (14px
+      // when unset) for the scrollbar, so keeping 14 leaves the PTY column count unchanged.
+      overviewRuler: { width: 14 },
       theme: terminalTheme,
     });
     const fitAddon = new FitAddon();
@@ -192,8 +199,26 @@ export function useTerminal(options: UseTerminalOptions): UseTerminalResult {
     // Activate Unicode 11 so CJK and other wide characters are measured as 2 columns. This must be
     // set after `open()` because the terminal's unicode service is initialised during that call.
     terminal.unicode.activeVersion = '11';
+    // The controller lives exactly as long as this xterm. It loads a search addon only while the
+    // Find bar is open; any addon still loaded is also disposed with the terminal.
+    const findController = new TerminalFindController({
+      terminal: {
+        getSelection: () => terminal.getSelection(),
+        getSelectionPosition: () => terminal.getSelectionPosition(),
+        clearSelection: () => terminal.clearSelection(),
+        focus: () => terminal.focus(),
+        onBufferChange: (listener) => terminal.buffer.onBufferChange(listener),
+      },
+      createAddon: () => {
+        const searchAddon = new SearchAddon({ highlightLimit: TERMINAL_FIND_RESULT_LIMIT });
+        terminal.loadAddon(searchAddon);
+        return searchAddon;
+      },
+      resultLimit: TERMINAL_FIND_RESULT_LIMIT,
+    });
     terminalRef.current = terminal;
     fitAddonRef.current = fitAddon;
+    findControllerRef.current = findController;
     const paneId = initialOptionsRef.current.paneId;
     // Only xterm's root may move. Its React container and PTY remain owned by this hook.
     const unregisterHost =
@@ -205,6 +230,9 @@ export function useTerminal(options: UseTerminalOptions): UseTerminalResult {
             focus: () => terminal.focus(),
           })
         : undefined;
+    const unregisterSearch = paneId
+      ? paneSearchRegistry.register(paneId, { find: findController })
+      : undefined;
     fitAndResize();
 
     // Re-fit once fonts are ready to ensure accurate cell width measurements
@@ -224,10 +252,13 @@ export function useTerminal(options: UseTerminalOptions): UseTerminalResult {
       terminal.writeln('Terminal API is unavailable.');
       return () => {
         unregisterHost?.();
+        unregisterSearch?.();
+        findController.dispose();
         commandBlocks.dispose();
         terminal.dispose();
         terminalRef.current = null;
         fitAddonRef.current = null;
+        findControllerRef.current = null;
       };
     }
 
@@ -290,6 +321,7 @@ export function useTerminal(options: UseTerminalOptions): UseTerminalResult {
     return () => {
       disposed = true;
       unregisterHost?.();
+      unregisterSearch?.();
       const ptyId = ptyIdRef.current;
       ptyIdRef.current = null;
       if (ptyId) {
@@ -299,10 +331,12 @@ export function useTerminal(options: UseTerminalOptions): UseTerminalResult {
       inputDisposable.dispose();
       dataCleanup();
       exitCleanup();
+      findController.dispose();
       commandBlocks.dispose();
       terminal.dispose();
       terminalRef.current = null;
       fitAddonRef.current = null;
+      findControllerRef.current = null;
     };
   }, [fitAndResize, focusIfActive]);
 
@@ -313,6 +347,11 @@ export function useTerminal(options: UseTerminalOptions): UseTerminalResult {
     }
 
     const selectionDisposable = terminal.onSelectionChange(() => {
+      // Find selects each match through xterm's selection, including the addon's rescans on new
+      // output. Copying those would overwrite the clipboard on every step, so it pauses while open.
+      if (findControllerRef.current?.getSnapshot().isOpen) {
+        return;
+      }
       const selection = terminal.getSelection();
       if (!selection || typeof navigator === 'undefined' || !navigator.clipboard) {
         return;

@@ -1,7 +1,10 @@
 import { useEffect } from 'react';
 import type { KeyboardShortcutActionId } from '../../../shared/keyboard-shortcuts';
-import { selectIsWorkspaceInteractive, useUiStore } from '../stores/uiStore';
+import type { TerminalFindController } from '../components/terminal/terminal-find';
+import { selectIsPaletteOpen, selectIsWorkspaceInteractive, useUiStore } from '../stores/uiStore';
 import { requestTabClose } from '../tab-close/tabClose';
+import { terminalHostRegistry } from '../terminal-host/terminalHostRegistry';
+import { paneSearchRegistry } from '../terminal-search/paneSearchRegistry';
 import {
   selectActivePane,
   selectActiveWorkspace,
@@ -23,6 +26,9 @@ import {
  *    actions to keep workspace mutations from running behind modal input.
  *  - `pane.split*` and `pane.focus*` are no-ops while a pane is in fullscreen so the layout cannot
  *    mutate underneath the focused pane.
+ *  - `terminal.find*` target the pane whose terminal is on screen: the active pane in the workspace
+ *    view, or the pane borrowed by the Agents view. They are no-ops in the Settings view and while
+ *    a picker is open, like `workspace.*`.
  *  - `pane.toggleFullscreen` runs in either fullscreen state (that is the toggle), but is still
  *    gated to the workspace view so it does not silently affect a hidden tab.
  *  - `ui.toggleSidebar`, `ui.openSettings` and `ui.openAgents` are always allowed — they only
@@ -108,6 +114,15 @@ function handleShortcut(actionId: KeyboardShortcutActionId): void {
       uiState.setFullscreenPaneId(activePane.id);
       return;
     }
+    case 'terminal.find':
+      resolveFindTarget(uiState, workspace)?.open();
+      return;
+    case 'terminal.findNext':
+      resolveFindTarget(uiState, workspace)?.next();
+      return;
+    case 'terminal.findPrevious':
+      resolveFindTarget(uiState, workspace)?.previous();
+      return;
     case 'ui.launchAgent':
       uiState.openLaunchPalette();
       return;
@@ -131,4 +146,19 @@ function handleShortcut(actionId: KeyboardShortcutActionId): void {
       return _exhaustive;
     }
   }
+}
+
+function resolveFindTarget(
+  uiState: ReturnType<typeof useUiStore.getState>,
+  workspace: ReturnType<typeof useWorkspaceStore.getState>,
+): TerminalFindController | undefined {
+  if (selectIsPaletteOpen(uiState)) return undefined;
+  let paneId: string | undefined;
+  if (uiState.activeView === 'workspace') {
+    paneId = selectActivePane(workspace)?.id;
+  } else if (uiState.activeView === 'agents') {
+    // Agents shows at most one borrowed terminal; without one there is nothing on screen to search.
+    paneId = terminalHostRegistry.getBorrowedPaneId();
+  }
+  return paneId === undefined ? undefined : paneSearchRegistry.getSource(paneId)?.find;
 }

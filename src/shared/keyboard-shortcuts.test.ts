@@ -36,6 +36,23 @@ describe('keyboard-shortcuts', () => {
     }
   });
 
+  it('binds the terminal find actions to the macOS find accelerators', () => {
+    // Given / When: the defaults for the find actions are read.
+    const bindings = {
+      find: DEFAULT_KEYBINDINGS['terminal.find'],
+      findNext: DEFAULT_KEYBINDINGS['terminal.findNext'],
+      findPrevious: DEFAULT_KEYBINDINGS['terminal.findPrevious'],
+    };
+
+    // Then: they match the standard macOS Find, Find Next, and Find Previous chords.
+    expect(bindings).toEqual({
+      find: 'Command+F',
+      findNext: 'Command+G',
+      findPrevious: 'Command+Shift+G',
+    });
+    expect(ACTION_LABELS['terminal.find']).toBe('Find…');
+  });
+
   it('classifies unknown ids as non-actions', () => {
     expect(isKeyboardShortcutActionId('workspace.newTab')).toBe(true);
     expect(isKeyboardShortcutActionId('workspace.unknown')).toBe(false);

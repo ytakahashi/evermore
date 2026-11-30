@@ -17,6 +17,7 @@ export interface TerminalHostRegistry {
   subscribe: (listener: () => void) => () => void;
   getHandle: (paneId: string) => TerminalHostHandle | undefined;
   getBorrowedHost: () => HTMLElement | undefined;
+  getBorrowedPaneId: () => string | undefined;
   register: (paneId: string, handle: TerminalHostHandle) => () => void;
   borrow: (paneId: string, host: HTMLElement) => (() => void) | null;
 }
@@ -25,7 +26,7 @@ export interface TerminalHostRegistry {
 export function createTerminalHostRegistry(): TerminalHostRegistry {
   const registrations = new Map<string, Registration>();
   const listeners = new Set<() => void>();
-  let borrowed: { registration: Registration; host: HTMLElement } | null = null;
+  let borrowed: { registration: Registration; host: HTMLElement; paneId: string } | null = null;
 
   const notify = (): void => {
     for (const listener of listeners) listener();
@@ -47,6 +48,10 @@ export function createTerminalHostRegistry(): TerminalHostRegistry {
     getBorrowedHost(): HTMLElement | undefined {
       return borrowed?.host;
     },
+    /** Returns the pane whose xterm root is currently shown in the borrowed host. */
+    getBorrowedPaneId(): string | undefined {
+      return borrowed?.paneId;
+    },
     /** Registers after xterm opens; stale cleanup cannot remove a replacement terminal. */
     register(paneId: string, handle: TerminalHostHandle): () => void {
       const previous = registrations.get(paneId);
@@ -66,7 +71,7 @@ export function createTerminalHostRegistry(): TerminalHostRegistry {
       const registration = registrations.get(paneId);
       // Only one alternative detail panel is supported, including across different panes.
       if (!registration || borrowed) return null;
-      const lease = { registration, host };
+      const lease = { registration, host, paneId };
       const { home, element, fit } = registration.handle;
       // The borrowed registration and host change together, including during fit callbacks.
       borrowed = lease;

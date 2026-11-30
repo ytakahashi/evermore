@@ -35,6 +35,33 @@ describe('terminal host registry', () => {
     terminal.home.remove();
   });
 
+  it('reports the borrowed pane id until the lease is released or the owner unregisters', () => {
+    // Given: two registered panes and nothing borrowed.
+    const registry = createTerminalHostRegistry();
+    const first = handle();
+    const second = handle();
+    registry.register('pane-a', first);
+    const unregisterSecond = registry.register('pane-b', second);
+    expect(registry.getBorrowedPaneId()).toBeUndefined();
+
+    // When: the first pane is borrowed and released.
+    const release = registry.borrow('pane-a', document.createElement('div'));
+
+    // Then: the id follows the lease.
+    expect(registry.getBorrowedPaneId()).toBe('pane-a');
+    release?.();
+    expect(registry.getBorrowedPaneId()).toBeUndefined();
+
+    // When: the second pane is borrowed and its owner unregisters.
+    registry.borrow('pane-b', document.createElement('div'));
+    unregisterSecond();
+
+    // Then: the borrowed id is cleared with the registration.
+    expect(registry.getBorrowedPaneId()).toBeUndefined();
+    first.home.remove();
+    second.home.remove();
+  });
+
   it('rejects missing terminals and all simultaneous borrows', () => {
     // Given: two registered panes.
     const registry = createTerminalHostRegistry();

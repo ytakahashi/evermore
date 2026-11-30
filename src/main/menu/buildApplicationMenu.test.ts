@@ -170,6 +170,36 @@ describe('buildApplicationMenu', () => {
     expect(calls).toEqual(['ui.openAgents']);
   });
 
+  it('places the find actions in the Edit menu after the standard edit roles', () => {
+    // Given: a template whose dispatchers record which action fired.
+    const { dispatchers, calls } = createDispatchers();
+    const template = buildApplicationMenu(defaultOptions({ dispatchers }));
+    const edit = template.find((item) => item.label === 'Edit');
+    const editItems = Array.isArray(edit?.submenu) ? edit.submenu : [];
+
+    // When: the find items are located and clicked in order.
+    const labels = editItems.map((item) => item.label ?? item.role ?? item.type);
+    const find = findItemByLabel(editItems, 'Find…');
+    const findNext = findItemByLabel(editItems, 'Find Next');
+    const findPrevious = findItemByLabel(editItems, 'Find Previous');
+    clickMenuItem(find);
+    clickMenuItem(findNext);
+    clickMenuItem(findPrevious);
+
+    // Then: they follow Select All, carry the default accelerators, and dispatch their actions.
+    expect(labels.slice(-5)).toEqual([
+      'selectAll',
+      'separator',
+      'Find…',
+      'Find Next',
+      'Find Previous',
+    ]);
+    expect(find?.accelerator).toBe('Command+F');
+    expect(findNext?.accelerator).toBe('Command+G');
+    expect(findPrevious?.accelerator).toBe('Command+Shift+G');
+    expect(calls).toEqual(['terminal.find', 'terminal.findNext', 'terminal.findPrevious']);
+  });
+
   it('omits the DevTools entry in production builds', () => {
     // Given: a production-mode template.
     const template = buildApplicationMenu(defaultOptions({ isDev: false }));
