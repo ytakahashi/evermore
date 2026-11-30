@@ -10,6 +10,7 @@ import { X } from 'lucide-react';
 import { getTruncatedPathLabel } from '../../../../shared/path-label';
 import { useResizeObserver } from '../../hooks/useResizeObserver';
 import { terminalHostRegistry } from '../../terminal-host/terminalHostRegistry';
+import { TerminalFindBar } from '../terminal/TerminalFindBar';
 import { getAgentSessionName, type AgentSession } from './agent-sessions';
 import {
   OPEN_IN_WORKSPACE_ARIA_KEYSHORTCUTS,
@@ -125,6 +126,12 @@ export function AgentTerminalPanel({
       <div className="relative min-h-0 flex-1 overflow-hidden bg-terminal">
         {/* React owns the host, while xterm alone owns everything appended inside it. */}
         <div ref={attachHost} className="absolute inset-2 overflow-hidden" />
+        {/* Only the surface showing the xterm renders its Find bar; PaneCell skips borrowed panes. */}
+        {isBorrowedHere && (
+          <div className="pointer-events-none absolute left-2 right-2 top-2 z-20 flex justify-end *:pointer-events-auto">
+            <TerminalFindBar paneId={session.paneId} />
+          </div>
+        )}
         {!isBorrowedHere && (
           <p
             role="status"

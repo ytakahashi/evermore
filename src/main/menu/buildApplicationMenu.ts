@@ -120,6 +120,10 @@ export function buildApplicationMenu(
       { role: 'copy', accelerator: ROLE_ACCELERATORS.copy },
       { role: 'paste', accelerator: ROLE_ACCELERATORS.paste },
       { role: 'selectAll', accelerator: ROLE_ACCELERATORS.selectAll },
+      { type: 'separator' },
+      actionItem('terminal.find', options),
+      actionItem('terminal.findNext', options),
+      actionItem('terminal.findPrevious', options),
     ],
   };
 

@@ -4,6 +4,9 @@ import type { KeyboardShortcutActionId } from '../../../shared/keyboard-shortcut
 import type { Workspace } from '../../../shared/types';
 import { useUiStore } from '../stores/uiStore';
 import { useWorkspaceStore } from '../stores/workspaceStore';
+import type { TerminalFindController } from '../components/terminal/terminal-find';
+import { terminalHostRegistry } from '../terminal-host/terminalHostRegistry';
+import { paneSearchRegistry } from '../terminal-search/paneSearchRegistry';
 import { useShortcutBridge } from './useShortcutBridge';
 
 function TestBridge(): React.JSX.Element {
@@ -310,6 +313,142 @@ describe('useShortcutBridge', () => {
 
     // Then: nothing changes because the workspace is not visible.
     expect(useUiStore.getState().fullscreenPaneId).toBeNull();
+  });
+
+  describe('terminal find actions', () => {
+    const cleanups: Array<() => void> = [];
+
+    interface FindSpy {
+      open: ReturnType<typeof vi.fn>;
+      next: ReturnType<typeof vi.fn>;
+      previous: ReturnType<typeof vi.fn>;
+    }
+
+    function registerFind(paneId: string): FindSpy {
+      const find: FindSpy = { open: vi.fn(), next: vi.fn(), previous: vi.fn() };
+      cleanups.push(
+        paneSearchRegistry.register(paneId, { find: find as unknown as TerminalFindController }),
+      );
+      return find;
+    }
+
+    function setActivePane(paneId: string): void {
+      const workspace: Workspace = {
+        id: 'workspace-1',
+        name: 'Default',
+        kind: 'home',
+        isOpen: true,
+        rootPath: '/tmp',
+        tabs: [
+          {
+            id: 'tab-1',
+            name: 'zsh',
+            isCustomName: false,
+            layout: { type: 'leaf', paneId },
+            activePaneId: paneId,
+          },
+        ],
+        panes: [{ id: paneId, cwd: '/tmp' }],
+        activeTabId: 'tab-1',
+        createdAt: 1,
+        updatedAt: 1,
+      };
+      useWorkspaceStore.setState({ workspaces: [workspace], activeWorkspaceId: workspace.id });
+    }
+
+    function borrowPane(paneId: string): void {
+      const home = document.createElement('div');
+      const element = document.createElement('div');
+      home.appendChild(element);
+      document.body.appendChild(home);
+      const unregister = terminalHostRegistry.register(paneId, {
+        element,
+        home,
+        fit: vi.fn(),
+        focus: vi.fn(),
+      });
+      const release = terminalHostRegistry.borrow(paneId, document.createElement('div'));
+      cleanups.push(() => {
+        release?.();
+        unregister();
+        home.remove();
+      });
+    }
+
+    afterEach(() => {
+      for (const cleanup of cleanups.splice(0)) cleanup();
+    });
+
+    it('routes find actions to the active pane in the workspace view', () => {
+      // Given: the workspace view with an active pane and another mounted pane.
+      setActivePane('pane-active');
+      const active = registerFind('pane-active');
+      const other = registerFind('pane-other');
+      render(<TestBridge />);
+
+      // When: each find action fires.
+      emit('terminal.find');
+      emit('terminal.findNext');
+      emit('terminal.findPrevious');
+
+      // Then: only the active pane's controller receives them.
+      expect(active.open).toHaveBeenCalledOnce();
+      expect(active.next).toHaveBeenCalledOnce();
+      expect(active.previous).toHaveBeenCalledOnce();
+      expect(other.open).not.toHaveBeenCalled();
+    });
+
+    it('routes find actions to the pane borrowed by the Agents view', () => {
+      // Given: the Agents view shows a borrowed pane that is not the workspace's active pane.
+      setActivePane('pane-active');
+      const active = registerFind('pane-active');
+      const borrowed = registerFind('pane-agent');
+      borrowPane('pane-agent');
+      useUiStore.setState({ activeView: 'agents' });
+      render(<TestBridge />);
+
+      // When: find fires.
+      emit('terminal.find');
+
+      // Then: the borrowed pane is searched.
+      expect(borrowed.open).toHaveBeenCalledOnce();
+      expect(active.open).not.toHaveBeenCalled();
+    });
+
+    it('does nothing in the Agents view when no terminal is borrowed', () => {
+      // Given: the Agents view without a borrowed terminal.
+      setActivePane('pane-active');
+      const active = registerFind('pane-active');
+      useUiStore.setState({ activeView: 'agents' });
+      render(<TestBridge />);
+
+      // When: find fires.
+      emit('terminal.find');
+
+      // Then: no pane is searched.
+      expect(active.open).not.toHaveBeenCalled();
+    });
+
+    it.each<[string, Partial<ReturnType<typeof useUiStore.getState>>]>([
+      ['the Settings view is active', { activeView: 'settings' }],
+      ['a picker is open', { tabSearchOpen: true }],
+    ])('does nothing while %s', (_name, uiState) => {
+      // Given: an active pane behind the Settings view or a picker.
+      setActivePane('pane-active');
+      const active = registerFind('pane-active');
+      useUiStore.setState(uiState);
+      render(<TestBridge />);
+
+      // When: each find action fires.
+      emit('terminal.find');
+      emit('terminal.findNext');
+      emit('terminal.findPrevious');
+
+      // Then: the pane is not searched.
+      expect(active.open).not.toHaveBeenCalled();
+      expect(active.next).not.toHaveBeenCalled();
+      expect(active.previous).not.toHaveBeenCalled();
+    });
   });
 
   it('unsubscribes from window.api.shortcuts.onInvoke on unmount', () => {

@@ -10,6 +10,12 @@ import {
   terminalHostRegistry,
   type TerminalHostHandle,
 } from '../../../src/renderer/src/terminal-host/terminalHostRegistry';
+import { paneSearchRegistry } from '../../../src/renderer/src/terminal-search/paneSearchRegistry';
+import { TerminalFindController } from '../../../src/renderer/src/components/terminal/terminal-find';
+import {
+  createFakeFindTerminal,
+  createFakeSearchAddon,
+} from '../../../src/renderer/src/components/terminal/__test-utils__/terminal-find';
 
 vi.mock('../../../src/renderer/src/stores/workspaceStore', async (importOriginal) => {
   const actual =
@@ -758,5 +764,40 @@ describe('Agents view terminal borrowing', () => {
       'Failed to return terminal for pane p1',
       expect.any(Error),
     );
+  });
+  it('renders the find bar on the agent surface and closes it with Esc without leaving Agents', () => {
+    // Given: a borrowed agent terminal whose pane has an open find state.
+    const terminal = register('p1');
+    const find = new TerminalFindController({
+      terminal: createFakeFindTerminal(),
+      createAddon: createFakeSearchAddon,
+      resultLimit: 1000,
+    });
+    cleanups.push(paneSearchRegistry.register('p1', { find }), () => find.dispose());
+    render(createElement(AgentsView));
+    fireEvent.click(row('Claude'));
+    expect(terminal.element.closest('[aria-label="Selected agent terminal"]')).not.toBeNull();
+
+    // When: find opens for the borrowed pane.
+    act(() => {
+      find.open({ query: 'error' });
+    });
+
+    // Then: the agent panel shows the bar and its input takes focus.
+    const panel = screen.getByRole('region', { name: 'Selected agent terminal' });
+    const input = screen.getByRole('textbox', { name: 'Find' });
+    expect(panel).toContainElement(input);
+    expect(input).toHaveFocus();
+
+    // When: Esc is pressed in the find input. AppShell dismisses Agents from a window listener.
+    const onWindowKeyDown = vi.fn();
+    window.addEventListener('keydown', onWindowKeyDown);
+    cleanups.push(() => window.removeEventListener('keydown', onWindowKeyDown));
+    fireEvent.keyDown(input, { key: 'Escape' });
+
+    // Then: only the bar closes; Esc never reaches the view-level handler.
+    expect(screen.queryByRole('search')).toBeNull();
+    expect(onWindowKeyDown).not.toHaveBeenCalled();
+    expect(useUiStore.getState().activeView).toBe('agents');
   });
 });

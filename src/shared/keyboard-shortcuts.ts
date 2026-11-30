@@ -22,6 +22,9 @@ export type KeyboardShortcutActionId =
   | 'pane.focusUp'
   | 'pane.focusDown'
   | 'pane.toggleFullscreen'
+  | 'terminal.find'
+  | 'terminal.findNext'
+  | 'terminal.findPrevious'
   | 'ui.launchAgent'
   | 'ui.openProject'
   | 'ui.openTabSearch'
@@ -45,6 +48,9 @@ export const KEYBOARD_SHORTCUT_ACTION_IDS: readonly KeyboardShortcutActionId[] =
   'pane.focusUp',
   'pane.focusDown',
   'pane.toggleFullscreen',
+  'terminal.find',
+  'terminal.findNext',
+  'terminal.findPrevious',
   'ui.launchAgent',
   'ui.openProject',
   'ui.openTabSearch',
@@ -82,6 +88,9 @@ export const DEFAULT_KEYBINDINGS: Record<KeyboardShortcutActionId, string> = {
   'pane.focusUp': 'Command+Option+Up',
   'pane.focusDown': 'Command+Option+Down',
   'pane.toggleFullscreen': 'Command+Shift+F',
+  'terminal.find': 'Command+F',
+  'terminal.findNext': 'Command+G',
+  'terminal.findPrevious': 'Command+Shift+G',
   'ui.launchAgent': 'Command+Shift+N',
   'ui.openProject': 'Command+O',
   'ui.openTabSearch': 'Command+P',
@@ -104,6 +113,9 @@ export const ACTION_LABELS: Record<KeyboardShortcutActionId, string> = {
   'pane.focusUp': 'Focus Upper Pane',
   'pane.focusDown': 'Focus Lower Pane',
   'pane.toggleFullscreen': 'Toggle Pane Full Screen',
+  'terminal.find': 'Find…',
+  'terminal.findNext': 'Find Next',
+  'terminal.findPrevious': 'Find Previous',
   'ui.launchAgent': 'Launch Agent…',
   'ui.openProject': 'Open Project…',
   'ui.openTabSearch': 'Search Tabs…',

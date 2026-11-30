@@ -238,6 +238,10 @@ The renderer is a single React 19 app rendered into `#root` by `main.tsx` with `
   container. The original `TerminalView` / `useTerminal` still owns its PTY, subscriptions, and
   disposal. At most one terminal is borrowed at a time. Agents returns it in layout cleanup before a
   view transition paints; late owner cleanup cannot resurrect a disposed terminal.
+- **Scrollback text stays in the renderer.** Find reads each pane's xterm buffer through
+  `terminal-search/paneSearchRegistry.ts`; that text is never sent over IPC, logged, or persisted,
+  because panes routinely display tokens and passwords. Only the surface currently showing a pane's
+  xterm renders its Find bar, so a borrowed pane's bar lives in Agents and not in `PaneCell`.
 - **`PaneLayout` flattens the pane tree.** Every pane leaf is rendered as a sibling absolute element
   so React identity stays stable across splits and closes; if the renderer used a recursive tree,
   splits would unmount + remount the xterm + PTY pair. See the comment in

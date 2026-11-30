@@ -7,6 +7,7 @@ import type { AppSettings } from '../../../../shared/types';
 import { useUiStore } from '../../stores/uiStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { terminalHostRegistry } from '../../terminal-host/terminalHostRegistry';
+import { paneSearchRegistry } from '../../terminal-search/paneSearchRegistry';
 import { useTerminal, type PtyIdChangeReason } from './useTerminal';
 
 const commandIntegrationMock = vi.hoisted(() => ({
@@ -17,6 +18,7 @@ const commandIntegrationMock = vi.hoisted(() => ({
 const xtermMock = vi.hoisted(() => {
   const terminalInstances: MockTerminal[] = [];
   const fitAddonInstances: MockFitAddon[] = [];
+  const searchAddonInstances: MockSearchAddon[] = [];
 
   class MockTerminal {
     public readonly cols = 132;
@@ -34,6 +36,8 @@ const xtermMock = vi.hoisted(() => {
       this.element?.remove();
     });
     public readonly focus = vi.fn();
+    public readonly clearSelection = vi.fn();
+    public readonly buffer = { onBufferChange: vi.fn(() => ({ dispose: vi.fn() })) };
     public readonly inputDisposable = { dispose: vi.fn() };
     public readonly selectionChangeDisposable = {
       dispose: vi.fn(() => {
@@ -69,6 +73,10 @@ const xtermMock = vi.hoisted(() => {
       return this.selection;
     }
 
+    public getSelectionPosition(): undefined {
+      return undefined;
+    }
+
     public emitSelectionChange(selection: string): void {
       this.selection = selection;
       this.selectionChangeListener?.();
@@ -84,11 +92,25 @@ const xtermMock = vi.hoisted(() => {
     }
   }
 
+  class MockSearchAddon {
+    public readonly findNext = vi.fn(() => true);
+    public readonly findPrevious = vi.fn(() => true);
+    public readonly clearDecorations = vi.fn();
+    public readonly dispose = vi.fn();
+    public readonly onDidChangeResults = vi.fn(() => ({ dispose: vi.fn() }));
+
+    public constructor(public readonly options: unknown) {
+      searchAddonInstances.push(this);
+    }
+  }
+
   return {
     terminalInstances,
     fitAddonInstances,
+    searchAddonInstances,
     MockTerminal,
     MockFitAddon,
+    MockSearchAddon,
     MockWebLinksAddon: class MockWebLinksAddon {},
   };
 });
@@ -99,6 +121,10 @@ vi.mock('@xterm/xterm', () => ({
 
 vi.mock('@xterm/addon-fit', () => ({
   FitAddon: xtermMock.MockFitAddon,
+}));
+
+vi.mock('@xterm/addon-search', () => ({
+  SearchAddon: xtermMock.MockSearchAddon,
 }));
 
 vi.mock('@xterm/addon-web-links', () => ({
@@ -179,6 +205,7 @@ describe('useTerminal', () => {
     resizeObserverCallback = null;
     xtermMock.terminalInstances.length = 0;
     xtermMock.fitAddonInstances.length = 0;
+    xtermMock.searchAddonInstances.length = 0;
     commandIntegrationMock.dispose.mockReset();
     commandIntegrationMock.attach.mockReset();
     commandIntegrationMock.attach.mockReturnValue({ dispose: commandIntegrationMock.dispose });
@@ -414,6 +441,36 @@ describe('useTerminal', () => {
 
     // Then: the disabled setting stops further clipboard writes.
     expect(clipboardWriteText).toHaveBeenCalledOnce();
+  });
+
+  it('does not copy find match selections to the clipboard while the find bar is open', async () => {
+    // Given: copy-on-select is enabled and the pane's find bar is open.
+    setTerminalSettings({ copyOnSelect: true });
+    render(<TestTerminal />);
+    await waitFor(() => {
+      expect(ptyApi.create).toHaveBeenCalled();
+    });
+    const find = paneSearchRegistry.getSource('pane-1')?.find;
+    act(() => {
+      find?.open({ query: 'error' });
+    });
+
+    // When: find moves xterm's selection onto a match.
+    xtermMock.terminalInstances[0]?.emitSelectionChange('error');
+
+    // Then: the clipboard is left untouched.
+    expect(clipboardWriteText).not.toHaveBeenCalled();
+
+    // When: the find bar closes and the user selects text.
+    act(() => {
+      find?.close();
+    });
+    xtermMock.terminalInstances[0]?.emitSelectionChange('selected text');
+
+    // Then: copy-on-select resumes.
+    await waitFor(() => {
+      expect(clipboardWriteText).toHaveBeenCalledWith('selected text');
+    });
   });
 
   it('attaches command blocks before forwarding PTY output to xterm', async () => {
@@ -748,6 +805,45 @@ describe('useTerminal', () => {
     expect(terminalHostRegistry.getHandle('pane-1')).toBeUndefined();
     expect(host.childElementCount).toBe(0);
     expect(ptyApi.dispose).toHaveBeenCalledOnce();
+  });
+
+  it('registers a find source that loads a search addon only while find is open', async () => {
+    // Given: a terminal pane mounts.
+    const { unmount } = render(<TestTerminal />);
+    await waitFor(() => {
+      expect(ptyApi.create).toHaveBeenCalled();
+    });
+    const terminal = xtermMock.terminalInstances[0];
+    const find = paneSearchRegistry.getSource('pane-1')?.find;
+
+    // Then: the find source is registered, no addon is loaded yet, and the overview ruler keeps
+    // FitAddon's reserved scrollbar width.
+    expect(find).toBeDefined();
+    expect(xtermMock.searchAddonInstances).toHaveLength(0);
+    expect(terminal?.options.overviewRuler).toEqual({ width: 14 });
+
+    // When: find opens and closes.
+    act(() => {
+      find?.open({ query: 'error' });
+    });
+    const searchAddon = xtermMock.searchAddonInstances[0];
+
+    // Then: an addon with the shared result limit is loaded for the search and disposed on close.
+    expect(searchAddon?.options).toEqual({ highlightLimit: 1000 });
+    expect(terminal?.loadAddon).toHaveBeenCalledWith(searchAddon);
+    expect(searchAddon?.findNext).toHaveBeenCalledWith('error', expect.anything());
+    act(() => {
+      find?.close();
+    });
+    expect(searchAddon?.dispose).toHaveBeenCalledOnce();
+
+    // When: the pane unmounts.
+    unmount();
+
+    // Then: the source is removed and the disposed controller ignores later requests.
+    expect(paneSearchRegistry.getSource('pane-1')).toBeUndefined();
+    find?.open({ query: 'late' });
+    expect(xtermMock.searchAddonInstances).toHaveLength(1);
   });
 
   it('unregisters the terminal even when preload is unavailable', () => {
