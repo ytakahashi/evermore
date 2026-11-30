@@ -7,6 +7,7 @@ import { useWorkspaceStore } from '../stores/workspaceStore';
 import type { TerminalFindController } from '../components/terminal/terminal-find';
 import { terminalHostRegistry } from '../terminal-host/terminalHostRegistry';
 import { paneSearchRegistry } from '../terminal-search/paneSearchRegistry';
+import { createFindOnlyPaneSearchSource } from '../terminal-search/__test-utils__/paneSearchSource';
 import { useShortcutBridge } from './useShortcutBridge';
 
 function TestBridge(): React.JSX.Element {
@@ -327,7 +328,10 @@ describe('useShortcutBridge', () => {
     function registerFind(paneId: string): FindSpy {
       const find: FindSpy = { open: vi.fn(), next: vi.fn(), previous: vi.fn() };
       cleanups.push(
-        paneSearchRegistry.register(paneId, { find: find as unknown as TerminalFindController }),
+        paneSearchRegistry.register(
+          paneId,
+          createFindOnlyPaneSearchSource(find as unknown as TerminalFindController),
+        ),
       );
       return find;
     }

@@ -11,6 +11,7 @@ import {
   type TerminalHostHandle,
 } from '../../../src/renderer/src/terminal-host/terminalHostRegistry';
 import { paneSearchRegistry } from '../../../src/renderer/src/terminal-search/paneSearchRegistry';
+import { createFindOnlyPaneSearchSource } from '../../../src/renderer/src/terminal-search/__test-utils__/paneSearchSource';
 import { TerminalFindController } from '../../../src/renderer/src/components/terminal/terminal-find';
 import {
   createFakeFindTerminal,
@@ -773,7 +774,9 @@ describe('Agents view terminal borrowing', () => {
       createAddon: createFakeSearchAddon,
       resultLimit: 1000,
     });
-    cleanups.push(paneSearchRegistry.register('p1', { find }), () => find.dispose());
+    cleanups.push(paneSearchRegistry.register('p1', createFindOnlyPaneSearchSource(find)), () =>
+      find.dispose(),
+    );
     render(createElement(AgentsView));
     fireEvent.click(row('Claude'));
     expect(terminal.element.closest('[aria-label="Selected agent terminal"]')).not.toBeNull();

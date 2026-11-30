@@ -1,7 +1,32 @@
 import type { TerminalFindController } from '../components/terminal/terminal-find';
 
+/** One logical line of a terminal buffer, with soft-wrapped rows joined back together. */
+export interface LogicalLine {
+  /** Buffer line index of the first physical row. */
+  startLine: number;
+  /** Text with soft-wrapped rows joined without a newline. */
+  text: string;
+}
+
+/** A completed shell command of one pane, positioned in that pane's normal buffer. */
+export interface PaneCommandRecord {
+  id: string;
+  command: string;
+  exitCode: number | null;
+  /** Epoch milliseconds when the command finished. */
+  completedAt: number;
+  /** Buffer lines from the prompt start (inclusive) to the first output line (exclusive). */
+  promptRange: { startLine: number; endLine: number };
+}
+
 /** Search entry points one mounted pane exposes to renderer-wide search UI. */
 export interface PaneSearchSource {
+  /** Reads the normal buffer, even while an alternate screen is shown; the result is a snapshot. */
+  readLogicalLines(): readonly LogicalLine[];
+  /** Completed commands still present in the normal buffer, oldest first. */
+  getCommands(): readonly PaneCommandRecord[];
+  /** Selects and reveals a command block; returns false when it is gone or cannot be shown. */
+  selectCommand(id: string): boolean;
   find: TerminalFindController;
 }
 

@@ -184,6 +184,43 @@ describe('TerminalCommandHistory', () => {
     history.dispose();
   });
 
+  it('stamps each completed entry with the injected clock at finalization', () => {
+    // Given: a history controller whose clock advances between completions.
+    const terminal = new MockTerminal();
+    const now = vi.fn<() => number>().mockReturnValueOnce(1_000).mockReturnValueOnce(2_500);
+    const history = new TerminalCommandHistory({ terminal: asTerminal(terminal), now });
+
+    // When: two shell command cycles complete.
+    emitCompletedCommand(terminal, 'echo one');
+    emitCompletedCommand(terminal, 'echo two');
+
+    // Then: each entry records the clock value read when its write was parsed.
+    expect(history.getCompletedCommands().map((entry) => entry.completedAt)).toEqual([
+      1_000, 2_500,
+    ]);
+    history.dispose();
+  });
+
+  it('records the cursor column at OSC 133;A, or null when A is absent', () => {
+    // Given: one cycle whose A arrives after unterminated output and one cycle without A.
+    const terminal = new MockTerminal();
+    const history = new TerminalCommandHistory({ terminal: asTerminal(terminal) });
+    terminal.setCursorX(6);
+    terminal.emitOsc(133, 'A');
+    emitCompletedCommand(terminal, 'true');
+
+    // When: the next cycle starts at B without A.
+    terminal.setCursorX(2);
+    emitCompletedCommand(terminal, 'false');
+
+    // Then: the first block keeps A's column and the fallback block has no known column.
+    expect(history.getCompletedCommands().map((entry) => entry.blockStartColumn)).toEqual([
+      6,
+      null,
+    ]);
+    history.dispose();
+  });
+
   it('publishes independent completed entries after each write is parsed', () => {
     // Given: a history controller observing a normal xterm buffer.
     const terminal = new MockTerminal();

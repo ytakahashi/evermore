@@ -134,12 +134,14 @@ function fixture(promptLine = 0): {
     exitCode: null,
     command: 'echo result',
     blockStartMarker,
+    blockStartColumn: null,
     promptMarker,
     outputStart: { marker: promptMarker, column: 0 },
     outputEnd: { marker: Object.assign(new MockMarker(), { line: promptLine + 2 }), column: 0 },
     outputFingerprint: { length: 6, hash: '00000000' },
     completionCols: 80,
     endsAtLineStart: true,
+    completedAt: 0,
   };
   const decorations: MockDecoration[] = [];
   const registerDecoration = vi.fn<(options: { marker: IMarker }) => MockDecoration | undefined>(

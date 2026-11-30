@@ -339,6 +339,123 @@ describe('attachCommandBlocks', () => {
     blocks.dispose();
   });
 
+  it('selects a command by id and continues keyboard navigation from it', () => {
+    // Given: three completed commands, with the viewport at the bottom.
+    const blocks = attachCommandBlocks(terminal);
+    const history = integrationMock.historyInstances[0];
+    for (const line of [5, 10, 20]) {
+      history?.emitCompleted({ id: `command-${line}`, blockStartMarker: { line } });
+    }
+
+    // When: a search jump selects the middle command.
+    const selected = blocks.selectCommand('command-10');
+
+    // Then: it is highlighted and revealed like a keyboard selection.
+    expect(selected).toBe(true);
+    expect(integrationMock.createHighlight).toHaveBeenCalledOnce();
+    expect(integrationMock.createHighlight).toHaveBeenLastCalledWith(
+      terminal,
+      expect.objectContaining({ id: 'command-10' }),
+    );
+    expect(fake.scrollToLine).toHaveBeenLastCalledWith(10);
+
+    // When: the user then navigates with Cmd+Up and Cmd+Down.
+    press(fake, 'ArrowUp');
+    press(fake, 'ArrowDown');
+    press(fake, 'ArrowDown');
+
+    // Then: navigation starts from the selected command instead of the bottom prompt.
+    expect(fake.scrollToLine.mock.calls.map(([line]) => line)).toEqual([10, 5, 10, 20]);
+    blocks.dispose();
+  });
+
+  it('keeps the highlight when the selected command is selected again', () => {
+    // Given: a command already selected through search.
+    const highlight = { dispose: vi.fn() };
+    integrationMock.createHighlight.mockReturnValueOnce(highlight);
+    const blocks = attachCommandBlocks(terminal);
+    integrationMock.historyInstances[0]?.emitCompleted({
+      id: 'only',
+      blockStartMarker: { line: 5 },
+    });
+    blocks.selectCommand('only');
+
+    // When: the same command is selected again.
+    const selected = blocks.selectCommand('only');
+
+    // Then: it scrolls again without recreating the highlight.
+    expect(selected).toBe(true);
+    expect(integrationMock.createHighlight).toHaveBeenCalledOnce();
+    expect(highlight.dispose).not.toHaveBeenCalled();
+    expect(fake.scrollToLine).toHaveBeenCalledTimes(2);
+    blocks.dispose();
+  });
+
+  it.each([
+    { name: 'an unknown id', id: 'missing', setup: () => undefined },
+    {
+      name: 'a removed command',
+      id: 'only',
+      setup: () => integrationMock.historyInstances[0]?.emitRemoved({ id: 'only' }),
+    },
+    {
+      name: 'an active alternate buffer',
+      id: 'only',
+      setup: () => {
+        fake.buffer.active.type = 'alternate';
+      },
+    },
+  ])('refuses to select a command for $name', ({ id, setup }) => {
+    // Given: one completed command and the case's terminal state.
+    const blocks = attachCommandBlocks(terminal);
+    integrationMock.historyInstances[0]?.emitCompleted({
+      id: 'only',
+      blockStartMarker: { line: 5 },
+    });
+    setup();
+
+    // When: a search jump asks for the command.
+    const selected = blocks.selectCommand(id);
+
+    // Then: nothing is highlighted or scrolled.
+    expect(selected).toBe(false);
+    expect(integrationMock.createHighlight).not.toHaveBeenCalled();
+    expect(fake.scrollToLine).not.toHaveBeenCalled();
+    blocks.dispose();
+  });
+
+  it('refuses to select a command after disposal', () => {
+    // Given: an attachment disposed while its history still listed a command.
+    const blocks = attachCommandBlocks(terminal);
+    integrationMock.historyInstances[0]?.emitCompleted({
+      id: 'only',
+      blockStartMarker: { line: 5 },
+    });
+    blocks.dispose();
+
+    // When: a stale search result is selected.
+    const selected = blocks.selectCommand('only');
+
+    // Then: the disposed terminal is left untouched.
+    expect(selected).toBe(false);
+    expect(fake.scrollToLine).not.toHaveBeenCalled();
+  });
+
+  it('exposes the completed commands of its history', () => {
+    // Given: two completed commands.
+    const blocks = attachCommandBlocks(terminal);
+    const history = integrationMock.historyInstances[0];
+    history?.emitCompleted({ id: 'first' });
+    history?.emitCompleted({ id: 'second' });
+
+    // When: search reads the attachment's commands.
+    const commands = blocks.getCompletedCommands();
+
+    // Then: they come straight from history, oldest first.
+    expect(commands.map((entry) => entry.id)).toEqual(['first', 'second']);
+    blocks.dispose();
+  });
+
   it('returns to the bottom after the last command', () => {
     // Given: a navigable command above the viewport.
     const blocks = attachCommandBlocks(terminal);

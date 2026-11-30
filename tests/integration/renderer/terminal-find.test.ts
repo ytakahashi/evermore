@@ -132,6 +132,29 @@ describe('terminal find with the real search addon', () => {
     }
   });
 
+  it('leaves matches the Find bar cannot select from the end out of the pane search source', async () => {
+    // Given: a full buffer whose oldest rows continue a line trimmed from scrollback.
+    const { terminal, find, unmount } = await mountTerminal();
+    try {
+      terminal.options.scrollback = 1;
+      terminal.resize(8, 2);
+      await write(terminal, `01234567abcdefghhit${CRLF}other`);
+      const source = paneSearchRegistry.getSource('find-pane');
+
+      // When: the pane is searched the way a search result opens the Find bar.
+      const lines = source?.readLogicalLines();
+      act(() => {
+        find.open({ query: 'hit', fromEnd: true, resetOptions: true });
+      });
+
+      // Then: the addon cannot select the trimmed line's match, and the source omits that line.
+      expect(find.getSnapshot().resultIndex).toBe(-1);
+      expect(lines).toEqual([{ startLine: 2, text: 'other' }]);
+    } finally {
+      unmount();
+    }
+  });
+
   it('recounts against the alternate screen after a buffer switch without a cursor move', async () => {
     // Given: an open search that matches the normal buffer.
     const { terminal, find, unmount } = await mountTerminal();

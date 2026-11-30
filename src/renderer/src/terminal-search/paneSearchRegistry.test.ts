@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vite-plus/test';
 import type { TerminalFindController } from '../components/terminal/terminal-find';
 import { createPaneSearchRegistry, type PaneSearchSource } from './paneSearchRegistry';
+import { createFindOnlyPaneSearchSource } from './__test-utils__/paneSearchSource';
 
 function source(): PaneSearchSource {
-  return { find: {} as TerminalFindController };
+  return createFindOnlyPaneSearchSource({} as TerminalFindController);
 }
 
 describe('pane search registry', () => {

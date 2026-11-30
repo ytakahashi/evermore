@@ -10,8 +10,16 @@ import { findAdjacentCommand } from './command-navigation';
 import { createTerminalCommandBlockGauge } from './command-block-gauge';
 import { TerminalCommandToolbarHover } from './command-toolbar-hover';
 
+/** Command block attachment of one terminal, exposing its history to renderer-wide search. */
+export interface TerminalCommandBlocks extends IDisposable {
+  /** Completed commands whose markers are still in the normal buffer, oldest first. */
+  getCompletedCommands(): readonly TerminalCommandHistoryEntry[];
+  /** Selects and reveals a command block; returns false when the entry is no longer present. */
+  selectCommand(id: string): boolean;
+}
+
 /** Attaches command navigation and copy decorations to a terminal and owns their lifecycle. */
-export function attachCommandBlocks(terminal: Terminal): IDisposable {
+export function attachCommandBlocks(terminal: Terminal): TerminalCommandBlocks {
   const root = terminal.element;
   const addedGutter = root !== undefined && !root.classList.contains('evermore-command-blocks');
   root?.classList.add('evermore-command-blocks');
@@ -80,6 +88,29 @@ export function attachCommandBlocks(terminal: Terminal): IDisposable {
       copies.delete(entry.id);
     },
   });
+
+  // Shared by Cmd+Up/Down and search jumps so either leaves the same state: a later Cmd+Up/Down
+  // continues from the block selected here.
+  const selectCommand = (id: string): boolean => {
+    // Markers only exist in the normal buffer; scrolling there while an alternate screen is shown
+    // would move a viewport the user cannot see.
+    if (disposed || terminal.buffer.active.type !== 'normal') {
+      return false;
+    }
+    const target = commandHistory.getCompletedCommands().find((entry) => entry.id === id);
+    if (!target) {
+      return false;
+    }
+    // Near the bottom, scrolling clamps to baseY. Keep the command id, not the viewport, as anchor.
+    navigatedId = target.id;
+    if (selectedId !== target.id) {
+      clearSelection();
+      selectedId = target.id;
+      highlight = createTerminalCommandBlockDecoration(terminal, target);
+    }
+    terminal.scrollToLine(target.blockStartMarker.line);
+    return true;
+  };
 
   const disposables = [
     terminal.onData(() => {
@@ -164,16 +195,8 @@ export function attachCommandBlocks(terminal: Terminal): IDisposable {
       anchorLine,
       direction,
     );
-    const target = entries.find((entry) => entry.id === id);
-    if (target) {
-      // Near the bottom, scrolling clamps to baseY. Keep the command id, not the viewport, as anchor.
-      navigatedId = target.id;
-      if (selectedId !== target.id) {
-        clearSelection();
-        selectedId = target.id;
-        highlight = createTerminalCommandBlockDecoration(terminal, target);
-      }
-      terminal.scrollToLine(target.blockStartMarker.line);
+    if (id !== null) {
+      selectCommand(id);
     } else if (direction === 'next') {
       clearSelection();
       resetNavigation();
@@ -183,6 +206,8 @@ export function attachCommandBlocks(terminal: Terminal): IDisposable {
   });
 
   return {
+    getCompletedCommands: () => commandHistory.getCompletedCommands(),
+    selectCommand,
     dispose: () => {
       if (disposed) {
         return;

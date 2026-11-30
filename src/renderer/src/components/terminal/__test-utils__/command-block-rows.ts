@@ -97,12 +97,14 @@ export function createCommandBlockRowsFixture(
     exitCode: null,
     command: 'echo example',
     blockStartMarker: prompt,
+    blockStartColumn: null,
     promptMarker: prompt,
     outputStart: { marker: prompt, column: 0 },
     outputEnd: { marker: endMarker, column: endColumn },
     outputFingerprint: { length: 0, hash: '811c9dc5' },
     completionCols: 80,
     endsAtLineStart: endColumn === 0,
+    completedAt: 0,
   };
   return {
     terminal,
