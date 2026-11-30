@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { paneSearchRegistry } from '../../terminal-search/paneSearchRegistry';
+import { createFindOnlyPaneSearchSource } from '../../terminal-search/__test-utils__/paneSearchSource';
 import { TerminalFindController } from './terminal-find';
 import { TerminalFindBar } from './TerminalFindBar';
 import {
@@ -26,7 +27,7 @@ describe('TerminalFindBar', () => {
       resultLimit: 1000,
       queryDebounceMs: 100,
     });
-    unregister = paneSearchRegistry.register('pane-1', { find: controller });
+    unregister = paneSearchRegistry.register('pane-1', createFindOnlyPaneSearchSource(controller));
   });
 
   afterEach(() => {
@@ -242,7 +243,10 @@ describe('TerminalFindBar', () => {
 
     // When: the pane registers and opens find.
     act(() => {
-      unregister = paneSearchRegistry.register('pane-1', { find: controller });
+      unregister = paneSearchRegistry.register(
+        'pane-1',
+        createFindOnlyPaneSearchSource(controller),
+      );
     });
     openFind('error');
 

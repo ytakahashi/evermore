@@ -9,26 +9,28 @@ import {
 
 export type { TerminalBufferBoundary } from './command-output';
 
-interface PromptStartedState {
+interface BlockStart {
   blockStartMarker: IMarker;
+  /** Cursor column at OSC 133;A, or null when the block falls back to the OSC 133;B marker. */
+  blockStartColumn: number | null;
+}
+
+interface PromptStartedState extends BlockStart {
   kind: 'prompt-started';
 }
 
-interface PromptReadyState {
-  blockStartMarker: IMarker;
+interface PromptReadyState extends BlockStart {
   kind: 'prompt-ready';
   promptMarker: IMarker;
 }
 
-interface CommandKnownState {
-  blockStartMarker: IMarker;
+interface CommandKnownState extends BlockStart {
   command: string;
   kind: 'command-known';
   promptMarker: IMarker;
 }
 
-interface RunningState {
-  blockStartMarker: IMarker;
+interface RunningState extends BlockStart {
   command: string;
   kind: 'running';
   outputStart: TerminalBufferBoundary;
@@ -37,9 +39,8 @@ interface RunningState {
 
 type ActiveCommandState = PromptStartedState | PromptReadyState | CommandKnownState | RunningState;
 
-interface PendingCommand {
+interface PendingCommand extends BlockStart {
   exitCode: number | null;
-  blockStartMarker: IMarker;
   command: string;
   outputEnd: TerminalBufferBoundary;
   outputStart: TerminalBufferBoundary;
@@ -67,6 +68,12 @@ export interface TerminalCommandHistoryEntry {
   command: string;
   /** Prompt start captured at OSC 133;A, falling back to the input marker when A is absent. */
   blockStartMarker: IMarker;
+  /**
+   * Cursor column at OSC 133;A, or null when A was absent. A non-zero column means the row also
+   * holds earlier text, such as output without a trailing newline: zsh emits A from `precmd`,
+   * before PROMPT_SP moves the prompt to a fresh row.
+   */
+  blockStartColumn: number | null;
   /** Marker used later to anchor the command's copy decoration. */
   promptMarker: IMarker;
   /** First output buffer position captured at OSC 133;C. */
@@ -79,12 +86,16 @@ export interface TerminalCommandHistoryEntry {
   completionCols: number;
   /** Whether OSC 133;D arrived at column zero, indicating newline-terminated output. */
   endsAtLineStart: boolean;
+  /** Epoch milliseconds when the entry was finalized after the write containing OSC 133;D. */
+  completedAt: number;
 }
 
 export interface TerminalCommandHistoryOptions {
   terminal: Terminal;
   onCommandCompleted?: (entry: TerminalCommandHistoryEntry) => void;
   onCommandRemoved?: (entry: TerminalCommandHistoryEntry) => void;
+  /** Clock for `completedAt`; injectable so tests can assert fixed timestamps. */
+  now?: () => number;
 }
 
 let nextCommandId = 0;
@@ -100,6 +111,7 @@ export class TerminalCommandHistory {
   private readonly terminal: Terminal;
   private readonly onCommandCompleted: ((entry: TerminalCommandHistoryEntry) => void) | undefined;
   private readonly onCommandRemoved: ((entry: TerminalCommandHistoryEntry) => void) | undefined;
+  private readonly now: () => number;
   private readonly disposables: IDisposable[];
   private readonly completed: StoredCommand[] = [];
   private readonly pending: PendingCommand[] = [];
@@ -110,6 +122,7 @@ export class TerminalCommandHistory {
     this.terminal = options.terminal;
     this.onCommandCompleted = options.onCommandCompleted;
     this.onCommandRemoved = options.onCommandRemoved;
+    this.now = options.now ?? Date.now;
     this.disposables = [
       this.terminal.parser.registerOscHandler(133, (data) => {
         this.applyOsc133(data);
@@ -134,7 +147,8 @@ export class TerminalCommandHistory {
   }
 
   /**
-   * Returns completed commands whose boundary markers are still present in xterm's normal buffer.
+   * Returns completed commands whose boundary markers are still present in xterm's normal buffer,
+   * oldest first.
    */
   public getCompletedCommands(): readonly TerminalCommandHistoryEntry[] {
     return this.completed.map(({ entry }) => entry);
@@ -206,6 +220,7 @@ export class TerminalCommandHistory {
       kind: 'command-known',
       command,
       blockStartMarker: this.active.blockStartMarker,
+      blockStartColumn: this.active.blockStartColumn,
       promptMarker: this.active.promptMarker,
     };
   }
@@ -218,27 +233,34 @@ export class TerminalCommandHistory {
     this.active = {
       kind: 'prompt-started',
       blockStartMarker: this.terminal.registerMarker(0),
+      blockStartColumn: this.terminal.buffer.active.cursorX,
     };
   }
 
   private beginPrompt(): void {
     // Transfer A's marker before discarding any incomplete cycle; B may be several rows below A.
-    const blockStartMarker =
-      this.active?.kind === 'prompt-started' ? this.active.blockStartMarker : null;
-    if (blockStartMarker) {
+    const blockStart: BlockStart | null =
+      this.active?.kind === 'prompt-started'
+        ? {
+            blockStartMarker: this.active.blockStartMarker,
+            blockStartColumn: this.active.blockStartColumn,
+          }
+        : null;
+    if (blockStart) {
       this.active = null;
     } else {
       this.discardActive();
     }
     if (this.terminal.buffer.active.type !== 'normal') {
-      blockStartMarker?.dispose();
+      blockStart?.blockStartMarker.dispose();
       return;
     }
 
     const promptMarker = this.terminal.registerMarker(0);
     this.active = {
       kind: 'prompt-ready',
-      blockStartMarker: blockStartMarker ?? promptMarker,
+      blockStartMarker: blockStart?.blockStartMarker ?? promptMarker,
+      blockStartColumn: blockStart?.blockStartColumn ?? null,
       promptMarker,
     };
   }
@@ -257,6 +279,7 @@ export class TerminalCommandHistory {
         marker: this.terminal.registerMarker(0),
       },
       blockStartMarker: this.active.blockStartMarker,
+      blockStartColumn: this.active.blockStartColumn,
       promptMarker: this.active.promptMarker,
     };
   }
@@ -276,6 +299,7 @@ export class TerminalCommandHistory {
       },
       outputStart: this.active.outputStart,
       blockStartMarker: this.active.blockStartMarker,
+      blockStartColumn: this.active.blockStartColumn,
       promptMarker: this.active.promptMarker,
     });
     this.active = null;
@@ -303,12 +327,14 @@ export class TerminalCommandHistory {
         exitCode: command.exitCode,
         command: command.command,
         blockStartMarker: command.blockStartMarker,
+        blockStartColumn: command.blockStartColumn,
         promptMarker: command.promptMarker,
         outputStart: command.outputStart,
         outputEnd: command.outputEnd,
         outputFingerprint: createTerminalOutputFingerprint(output),
         completionCols: this.terminal.cols,
         endsAtLineStart: command.outputEnd.column === 0,
+        completedAt: this.now(),
       };
       const stored: StoredCommand = {
         entry,

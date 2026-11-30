@@ -11,6 +11,7 @@ import { DEFAULT_APP_SETTINGS } from '../../../../shared/settings-defaults';
 import { selectIsWorkspaceInteractive, useUiStore } from '../../stores/uiStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { attachCommandBlocks } from './command-blocks';
+import { createPaneSearchSource } from './pane-search-source';
 import { TERMINAL_FIND_RESULT_LIMIT, TerminalFindController } from './terminal-find';
 import { terminalTheme } from './theme';
 
@@ -231,7 +232,10 @@ export function useTerminal(options: UseTerminalOptions): UseTerminalResult {
           })
         : undefined;
     const unregisterSearch = paneId
-      ? paneSearchRegistry.register(paneId, { find: findController })
+      ? paneSearchRegistry.register(
+          paneId,
+          createPaneSearchSource({ terminal, commandBlocks, find: findController }),
+        )
       : undefined;
     fitAndResize();
 

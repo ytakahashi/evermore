@@ -13,6 +13,8 @@ import { useTerminal, type PtyIdChangeReason } from './useTerminal';
 const commandIntegrationMock = vi.hoisted(() => ({
   attach: vi.fn(),
   dispose: vi.fn(),
+  getCompletedCommands: vi.fn(() => []),
+  selectCommand: vi.fn((_id: string) => false),
 }));
 
 const xtermMock = vi.hoisted(() => {
@@ -208,7 +210,12 @@ describe('useTerminal', () => {
     xtermMock.searchAddonInstances.length = 0;
     commandIntegrationMock.dispose.mockReset();
     commandIntegrationMock.attach.mockReset();
-    commandIntegrationMock.attach.mockReturnValue({ dispose: commandIntegrationMock.dispose });
+    commandIntegrationMock.selectCommand.mockReset();
+    commandIntegrationMock.attach.mockReturnValue({
+      dispose: commandIntegrationMock.dispose,
+      getCompletedCommands: commandIntegrationMock.getCompletedCommands,
+      selectCommand: commandIntegrationMock.selectCommand,
+    });
     useSettingsStore.setState({
       settings: structuredClone(DEFAULT_APP_SETTINGS),
       isLoading: false,
@@ -844,6 +851,27 @@ describe('useTerminal', () => {
     expect(paneSearchRegistry.getSource('pane-1')).toBeUndefined();
     find?.open({ query: 'late' });
     expect(xtermMock.searchAddonInstances).toHaveLength(1);
+  });
+
+  it('registers a search source backed by its own command blocks', async () => {
+    // Given: a terminal pane mounts with command blocks that accept one id.
+    commandIntegrationMock.selectCommand.mockImplementation((id: string) => id === 'command-1');
+    const { unmount } = render(<TestTerminal />);
+    await waitFor(() => {
+      expect(ptyApi.create).toHaveBeenCalled();
+    });
+    const source = paneSearchRegistry.getSource('pane-1');
+
+    // When: search selects a command and reads the command list.
+    const selected = source?.selectCommand('command-1');
+    const commands = source?.getCommands();
+
+    // Then: both requests reach the attachment created for this terminal.
+    expect(selected).toBe(true);
+    expect(commandIntegrationMock.selectCommand).toHaveBeenCalledWith('command-1');
+    expect(commands).toEqual([]);
+    expect(commandIntegrationMock.getCompletedCommands).toHaveBeenCalled();
+    unmount();
   });
 
   it('unregisters the terminal even when preload is unavailable', () => {

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import type { Pane, Tab } from '../../../../shared/types';
 import { terminalHostRegistry } from '../../terminal-host/terminalHostRegistry';
 import { paneSearchRegistry } from '../../terminal-search/paneSearchRegistry';
+import { createFindOnlyPaneSearchSource } from '../../terminal-search/__test-utils__/paneSearchSource';
 import { TerminalFindController } from '../terminal/terminal-find';
 import {
   createFakeFindTerminal,
@@ -47,7 +48,7 @@ describe('PaneCell find bar', () => {
       createAddon: createFakeSearchAddon,
       resultLimit: 1000,
     });
-    cleanups.push(paneSearchRegistry.register(pane.id, { find: controller }));
+    cleanups.push(paneSearchRegistry.register(pane.id, createFindOnlyPaneSearchSource(controller)));
   });
 
   afterEach(() => {
