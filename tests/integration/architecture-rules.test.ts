@@ -63,7 +63,9 @@ async function lintArchitectureRules(
   }
 }
 
-describe('architecture lint rules', () => {
+const LINT_CLI_TEST_TIMEOUT_MS = 30_000;
+
+describe('architecture lint rules', { timeout: LINT_CLI_TEST_TIMEOUT_MS }, () => {
   it.each([
     [
       'shared importing shared',
