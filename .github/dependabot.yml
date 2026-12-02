@@ -1,0 +1,22 @@
+version: 2
+updates:
+  - package-ecosystem: 'npm'
+    directory: '/'
+    schedule:
+      interval: 'weekly'
+    groups:
+      minor-and-patch:
+        patterns:
+          - '*'
+        update-types:
+          - 'minor'
+          - 'patch'
+    cooldown:
+      default-days: 3
+    ignore:
+      - dependency-name: vite-plus
+      - dependency-name: '@voidzero-dev/vite-plus-core'
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
