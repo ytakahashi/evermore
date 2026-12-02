@@ -4,9 +4,18 @@ import { act, render, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi, type MockInstance } from 'vite-plus/test';
 import { DEFAULT_APP_SETTINGS } from '../../../src/shared/settings-defaults';
 import type { Api } from '../../../src/shared/api-types';
+import type { Workspace } from '../../../src/shared/types';
+import {
+  capturePaneSearchSnapshot,
+  searchPaletteScrollback,
+} from '../../../src/renderer/src/components/main-area/paletteResults';
 import { useSettingsStore } from '../../../src/renderer/src/stores/settingsStore';
 import { useTerminal } from '../../../src/renderer/src/components/terminal/useTerminal';
 import { paneSearchRegistry } from '../../../src/renderer/src/terminal-search/paneSearchRegistry';
+import {
+  searchPaneCommands,
+  searchPaneOutput,
+} from '../../../src/renderer/src/terminal-search/scrollbackSearch';
 import type { TerminalFindController } from '../../../src/renderer/src/components/terminal/terminal-find';
 
 vi.mock('@xterm/addon-fit', () => ({
@@ -103,6 +112,94 @@ describe('terminal find with the real search addon', () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it('searches wrapped output and completed OSC commands through the registered pane source', async () => {
+    // Given: a real pane whose prompt and output both contain the search term, with one match
+    // spanning the right edge of the terminal.
+    const { terminal, find, select, unmount } = await mountTerminal();
+    try {
+      terminal.resize(16, 8);
+      const osc = (sequence: string): string => `${ESC}]${sequence}\u0007`;
+      await write(
+        terminal,
+        `${osc('133;A')}${osc('133;B')}> echo needle${CRLF}` +
+          `${osc('633;E;echo needle')}${osc('133;C')}` +
+          `0123456789abcdNEEDLE one needle one${CRLF}${osc('133;D;2')}`,
+      );
+      const source = paneSearchRegistry.getSource('find-pane');
+      if (!source) throw new Error('Expected a registered pane search source');
+      const lines = source.readLogicalLines();
+      const commands = source.getCommands();
+
+      // When: the palette searches for both the command and its output.
+      const commandMatches = searchPaneCommands('find-pane', commands, 'needle');
+      const output = searchPaneOutput('find-pane', lines, commands, 'needle');
+      const outputOnly = searchPaneOutput('find-pane', lines, commands, 'needle one');
+      act(() => {
+        find.open({ query: 'needle one', fromEnd: true, resetOptions: true });
+      });
+
+      // Then: the command is separate, the prompt is excluded, and Find agrees on output-only
+      // counts while selecting the newest occurrence, even on a wrapped row.
+      expect(commandMatches).toMatchObject([{ command: 'echo needle', latestExitCode: 2 }]);
+      expect(output).toMatchObject({
+        matchCount: 2,
+        latestLineText: '0123456789abcdNEEDLE one needle one',
+      });
+      expect(outputOnly).toMatchObject({ matchCount: 2 });
+      expect(find.getSnapshot()).toMatchObject({
+        resultCount: outputOnly?.matchCount,
+        resultIndex: 1,
+      });
+      expect(select).toHaveBeenLastCalledWith(9, 2, 10);
+    } finally {
+      unmount();
+    }
+  });
+
+  it('excludes a pane from scrollback results while its alternate screen is active', async () => {
+    // Given: an open pane with searchable output in the normal buffer.
+    const { terminal, unmount } = await mountTerminal();
+    const workspaces: Workspace[] = [
+      {
+        id: 'workspace',
+        name: 'Workspace',
+        kind: 'project',
+        isOpen: true,
+        rootPath: '/tmp',
+        tabs: [
+          {
+            id: 'tab',
+            name: 'Shell',
+            isCustomName: true,
+            layout: { type: 'leaf', paneId: 'find-pane' },
+            activePaneId: 'find-pane',
+          },
+        ],
+        panes: [{ id: 'find-pane', cwd: '/tmp' }],
+        activeTabId: 'tab',
+        createdAt: 0,
+        updatedAt: 0,
+      },
+    ];
+
+    try {
+      await write(terminal, `needle${CRLF}`);
+      const normal = capturePaneSearchSnapshot(workspaces, {}, paneSearchRegistry);
+
+      // When: a new palette snapshot is taken while an alternate screen is showing.
+      await write(terminal, `${ESC}[?47h`);
+      const alternate = capturePaneSearchSnapshot(workspaces, {}, paneSearchRegistry);
+
+      // Then: even though the normal buffer still has a hit, the pane has no scrollback row.
+      expect(searchPaletteScrollback(normal, 'needle')).toMatchObject([
+        { kind: 'output', paneId: 'find-pane', matchCount: 1 },
+      ]);
+      expect(alternate).toEqual([]);
+    } finally {
+      unmount();
+    }
   });
 
   it('counts and selects matches in a real buffer with the hook-owned controller', async () => {

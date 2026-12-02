@@ -23,6 +23,7 @@ export interface PaneSearchSourceOptions {
 export function createPaneSearchSource(options: PaneSearchSourceOptions): PaneSearchSource {
   const { terminal, commandBlocks, find } = options;
   return {
+    isNormalBufferActive: () => terminal.buffer.active.type === 'normal',
     // Command markers only live in the normal buffer, so the alternate screen is never read here.
     readLogicalLines: () => readLogicalLines(terminal.buffer.normal),
     getCommands: () => commandBlocks.getCompletedCommands().map(toPaneCommandRecord),

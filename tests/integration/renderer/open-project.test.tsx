@@ -303,7 +303,9 @@ describe('opening projects', () => {
 
     // When: tab search replaces project search and project search opens again.
     act(() => useUiStore.getState().openTabSearch());
-    expect(screen.getByRole('combobox', { name: 'Search tabs by tab name' })).toHaveFocus();
+    expect(
+      screen.getByRole('combobox', { name: 'Search tabs, commands, and output' }),
+    ).toHaveFocus();
     act(() => useUiStore.getState().openProjectPalette());
 
     // Then: only the fresh project picker is open and focused.

@@ -21,6 +21,8 @@ export interface PaneCommandRecord {
 
 /** Search entry points one mounted pane exposes to renderer-wide search UI. */
 export interface PaneSearchSource {
+  /** Whether the pane can currently reveal a result from the normal buffer. */
+  isNormalBufferActive(): boolean;
   /** Reads the normal buffer, even while an alternate screen is shown; the result is a snapshot. */
   readLogicalLines(): readonly LogicalLine[];
   /** Completed commands still present in the normal buffer, oldest first. */
