@@ -8,3 +8,6 @@
  */
 export const TERMINAL_SCROLLBACK_MIN = 1_000;
 export const TERMINAL_SCROLLBACK_MAX = 50_000;
+
+/** Shared count limit for palette output matches and xterm's Find highlights. */
+export const TERMINAL_FIND_RESULT_LIMIT = 1_000;

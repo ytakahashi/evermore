@@ -69,9 +69,6 @@ export interface TerminalFindControllerOptions {
   queryDebounceMs?: number;
 }
 
-/** Default `highlightLimit` for the panes' `SearchAddon`, matching the addon's own default. */
-export const TERMINAL_FIND_RESULT_LIMIT = 1000;
-
 const DEFAULT_QUERY_DEBOUNCE_MS = 150;
 
 const DEFAULT_FIND_OPTIONS: TerminalFindOptions = {

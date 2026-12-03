@@ -8,11 +8,12 @@ import { terminalHostRegistry } from '../../terminal-host/terminalHostRegistry';
 import { paneSearchRegistry } from '../../terminal-search/paneSearchRegistry';
 import { useResizeObserver } from '../../hooks/useResizeObserver';
 import { DEFAULT_APP_SETTINGS } from '../../../../shared/settings-defaults';
+import { TERMINAL_FIND_RESULT_LIMIT } from '../../../../shared/terminal-constants';
 import { selectIsWorkspaceInteractive, useUiStore } from '../../stores/uiStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { attachCommandBlocks } from './command-blocks';
 import { createPaneSearchSource } from './pane-search-source';
-import { TERMINAL_FIND_RESULT_LIMIT, TerminalFindController } from './terminal-find';
+import { TerminalFindController } from './terminal-find';
 import { terminalTheme } from './theme';
 
 export type PtyIdChangeReason = 'created' | 'exit' | 'unmount';
