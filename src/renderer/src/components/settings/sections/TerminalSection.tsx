@@ -323,7 +323,7 @@ export function TerminalSection(): React.JSX.Element {
       </SettingRow>
 
       <SettingRow
-        description="Automatically close a pane when its shell exits (e.g., on Ctrl-D). If the pane is the last one in its tab, the tab is closed too; the final tab in a workspace always stays open."
+        description="Close panes and their tabs when shells exit. A project's last pane closes the project when its shell exits without a termination signal. Home's last tab stays open."
         label="Close pane on exit"
       >
         <Toggle

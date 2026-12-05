@@ -20,6 +20,16 @@ export interface PtyCreateRequest {
   paneId?: string;
 }
 
+export interface PtyExitStatus {
+  code: number;
+  /** Null when the process did not terminate due to a signal. */
+  signal: number | null;
+}
+
+export interface PtyExitEvent extends PtyExitStatus {
+  id: string;
+}
+
 export interface Api {
   pty: {
     create: (opts: PtyCreateRequest) => Promise<string>;
@@ -27,7 +37,7 @@ export interface Api {
     resize: (id: string, cols: number, rows: number) => Promise<void>;
     dispose: (id: string) => Promise<void>;
     onData: (cb: (id: string, data: string) => void) => () => void;
-    onExit: (cb: (id: string, code: number) => void) => () => void;
+    onExit: (cb: (event: PtyExitEvent) => void) => () => void;
   };
   paneInfo: {
     list: () => Promise<PaneRuntimeInfo[]>;

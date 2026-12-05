@@ -162,11 +162,11 @@ export interface WorkspaceStoreState {
   closePane: (paneId: string) => void;
   /**
    * Closes a pane in response to its PTY exiting. Behaves like {@link closePane} when the tab has
-   * more than one pane. When the exiting pane is the last one in its tab, the tab is closed via
-   * {@link closeWorkspaceTab}, unless it is the only tab in the workspace — in that case the pane
-   * is intentionally left in place so the workspace never becomes empty.
+   * more than one pane, and closes a tab that loses its last pane if another tab remains.
+   * A project's final pane closes the workspace and preserves its layout if the PTY exits
+   * without a termination signal.
    */
-  closePaneOnExit: (paneId: string) => void;
+  closePaneOnExit: (paneId: string, signal: number | null) => void;
   resizeSplit: (path: number[], ratio: number) => void;
   updatePaneCwd: (paneId: string, cwd: string) => void;
   /**
@@ -1104,7 +1104,7 @@ export function createWorkspaceStore(
           panes: targetWorkspace.panes.filter((pane) => pane.id !== paneId),
         });
       },
-      closePaneOnExit: (paneId: string): void => {
+      closePaneOnExit: (paneId: string, signal: number | null): void => {
         let targetWorkspace: Workspace | null = null;
         let targetTab: Tab | null = null;
 
@@ -1129,11 +1129,16 @@ export function createWorkspaceStore(
           return;
         }
 
-        // Last pane in the tab: close the tab itself, unless it is the only tab in the workspace.
-        // `closeWorkspaceTab` already refuses to close the final tab, so the workspace cannot end up
-        // without any tabs through this path.
         if (targetWorkspace.tabs.length > 1) {
           get().closeWorkspaceTab(targetWorkspace.id, targetTab.id);
+          return;
+        }
+
+        // The shell can return its last command's status on exit or Ctrl-D, so use the signal
+        // to keep the final pane visible after forced termination.
+        if (signal === null) {
+          // closeWorkspace only closes projects, so Home keeps its final pane visible.
+          get().closeWorkspace(targetWorkspace.id);
         }
       },
       resizeSplit: (path: number[], ratio: number): void => {

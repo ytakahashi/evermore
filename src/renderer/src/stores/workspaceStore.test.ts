@@ -261,7 +261,7 @@ describe('workspaceStore', () => {
       const store = createWorkspaceStore({ workspaceApi });
       store.setState({ workspaces: [workspace, project], activeWorkspaceId: workspace.id });
       // When: a retired process reports its exit.
-      store.getState().closePaneOnExit('second');
+      store.getState().closePaneOnExit('second', null);
       // Then: the saved split survives for reopening.
       expect(store.getState().workspaces[1]).toBe(project);
     });
@@ -1490,7 +1490,7 @@ describe('workspaceStore', () => {
     useStore.getState().splitPane('workspace-1-pane-1', 'vertical');
 
     // When: a non-final pane's PTY exits.
-    useStore.getState().closePaneOnExit('pane-2');
+    useStore.getState().closePaneOnExit('pane-2', null);
 
     // Then: the layout collapses just like a manual close would.
     const updatedWorkspace = selectActiveWorkspace(useStore.getState());
@@ -1536,7 +1536,7 @@ describe('workspaceStore', () => {
     await useStore.getState().loadWorkspaces();
 
     // When: the only pane in the active tab exits.
-    useStore.getState().closePaneOnExit('pane-1');
+    useStore.getState().closePaneOnExit('pane-1', null);
 
     // Then: the active tab is removed, leaving the other tab and its pane intact.
     const updatedWorkspace = selectActiveWorkspace(useStore.getState());
@@ -1579,7 +1579,7 @@ describe('workspaceStore', () => {
     await useStore.getState().loadWorkspaces();
 
     // When: the only pane in the inactive tab exits.
-    useStore.getState().closePaneOnExit('pane-2');
+    useStore.getState().closePaneOnExit('pane-2', null);
 
     // Then: the inactive tab is removed, leaving the active tab intact.
     const updatedWorkspace = selectActiveWorkspace(useStore.getState());
@@ -1638,7 +1638,7 @@ describe('workspaceStore', () => {
     await useStore.getState().loadWorkspaces();
 
     // When: a non-final pane in the inactive tab exits.
-    useStore.getState().closePaneOnExit('pane-3');
+    useStore.getState().closePaneOnExit('pane-3', null);
 
     // Then: that pane is removed from the inactive tab, leaving the active tab and the other pane in the inactive tab intact.
     const updatedWorkspace = selectActiveWorkspace(useStore.getState());
@@ -1703,7 +1703,7 @@ describe('workspaceStore', () => {
     await useStore.getState().loadWorkspaces();
 
     // When: the only pane in the inactive workspace's inactive tab exits.
-    useStore.getState().closePaneOnExit('pane-2-2');
+    useStore.getState().closePaneOnExit('pane-2-2', null);
 
     // Then: the inactive workspace's target tab is removed, active workspace is untouched.
     const ws1 = useStore.getState().workspaces.find((ws) => ws.id === 'workspace-1');
@@ -1713,21 +1713,43 @@ describe('workspaceStore', () => {
     expect(ws2?.panes.map((pane) => pane.id)).toEqual(['pane-2-1']);
   });
 
-  it('closePaneOnExit leaves the workspace untouched when the last pane of the last tab exits', async () => {
-    // Given: a workspace with exactly one tab and one pane.
+  it('closePaneOnExit keeps the final Home pane after exit', async () => {
+    // Given: Home has exactly one tab and one pane.
     vi.useFakeTimers();
     const useStore = createWorkspaceStore({ workspaceApi, debounceMs: 50, now: () => now });
     await useStore.getState().loadWorkspaces();
     const before = selectActiveWorkspace(useStore.getState());
 
     // When: that single pane's PTY exits.
-    useStore.getState().closePaneOnExit('workspace-1-pane-1');
+    useStore.getState().closePaneOnExit('workspace-1-pane-1', null);
 
-    // Then: nothing changes — the empty workspace would otherwise have no pane to show.
+    // Then: Home remains open and the pane remains visible.
     const after = selectActiveWorkspace(useStore.getState());
     expect(after?.tabs).toHaveLength(1);
     expect(after?.tabs[0]?.layout).toEqual(before?.tabs[0]?.layout);
     expect(after?.panes.map((pane) => pane.id)).toEqual(['workspace-1-pane-1']);
+  });
+
+  it.each([
+    { signal: null, shouldClose: true },
+    { signal: 15, shouldClose: false },
+  ])('handles the final Project pane exit (signal $signal)', ({ signal, shouldClose }) => {
+    // Given: the active Project has exactly one pane, with a saved cwd.
+    vi.useFakeTimers();
+    const home = createWorkspace('workspace-1', '/Users/tester');
+    const project = createWorkspace('workspace-2', '/Users/tester/project');
+    const store = createWorkspaceStore({ workspaceApi });
+    store.setState({ workspaces: [home, project], activeWorkspaceId: project.id });
+
+    // When: the Project's PTY exits.
+    store.getState().closePaneOnExit(project.panes[0]!.id, signal);
+
+    // Then: exits without a signal close the Project and focus Home, preserving its layout.
+    const state = store.getState();
+    expect(state.workspaces[1]?.isOpen).toBe(!shouldClose);
+    expect(state.activeWorkspaceId).toBe(shouldClose ? home.id : project.id);
+    expect(state.workspaces[1]?.tabs).toEqual(project.tabs);
+    expect(state.workspaces[1]?.panes).toEqual(project.panes);
   });
 
   it('updates split ratio by layout path and clamps extreme values', async () => {

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import type { PtyExitStatus } from '../../../../shared/api-types';
 import { DEFAULT_APP_SETTINGS } from '../../../../shared/settings-defaults';
 import type { Workspace } from '../../../../shared/types';
 import { usePaneInfoStore } from '../../stores/paneInfoStore';
@@ -7,7 +8,9 @@ import { useSettingsStore } from '../../stores/settingsStore';
 import { useUiStore } from '../../stores/uiStore';
 import { useWorkspaceStore, type WorkspaceStoreState } from '../../stores/workspaceStore';
 import { MainTerminalArea } from './MainTerminalArea';
-import type { PtyIdChangeReason } from '../terminal/useTerminal';
+import type { PtyLifecycleEvent } from '../terminal/useTerminal';
+
+let ptyExitStatus: PtyExitStatus;
 
 vi.mock('./TabBar', () => ({
   TabBar: () => <div data-testid="tab-bar" />,
@@ -21,11 +24,13 @@ vi.mock('../terminal/TerminalView', () => ({
   TerminalView: ({
     cwd,
     isActive,
-    onPtyIdChange,
+    onPtyLifecycle,
+    paneId,
   }: {
     cwd?: string;
     isActive?: boolean;
-    onPtyIdChange?: (ptyId: string | null, reason: PtyIdChangeReason) => void;
+    onPtyLifecycle?: (event: PtyLifecycleEvent) => void;
+    paneId: string;
   }) => (
     <div data-active={isActive ? 'true' : 'false'} data-testid="terminal-view">
       {cwd}
@@ -33,14 +38,19 @@ vi.mock('../terminal/TerminalView', () => ({
       <button
         data-testid="terminal-exit-pty"
         type="button"
-        onClick={() => onPtyIdChange?.(null, 'exit')}
+        onClick={() =>
+          onPtyLifecycle?.({
+            type: 'exit',
+            exit: { id: paneId.replace('pane-', 'pty-'), ...ptyExitStatus },
+          })
+        }
       >
         exit pty
       </button>
       <button
         data-testid="terminal-unmount-pty"
         type="button"
-        onClick={() => onPtyIdChange?.(null, 'unmount')}
+        onClick={() => onPtyLifecycle?.({ type: 'unmount', id: paneId.replace('pane-', 'pty-') })}
       >
         clear pty
       </button>
@@ -94,11 +104,16 @@ function setWorkspaces(workspaces: Workspace[], activeWorkspaceId: string): void
 describe('MainTerminalArea pane layout', () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    ptyExitStatus = { code: 0, signal: null };
     Object.defineProperty(window, 'api', {
       configurable: true,
       value: {
         workspace: {
+          setActiveWorkspaceId: vi.fn(() => Promise.resolve()),
           update: vi.fn(() => Promise.resolve()),
+        },
+        window: {
+          confirmCloseWorkspace: vi.fn(() => Promise.resolve(false)),
         },
       } as unknown as Window['api'],
     });
@@ -231,6 +246,43 @@ describe('MainTerminalArea pane layout', () => {
     expect(usePaneInfoStore.getState().infosByPtyId).toEqual({});
     expect(useWorkspaceStore.getState().workspaces[0]?.panes[0]?.ptyId).toBeUndefined();
   });
+
+  it.each([
+    { enabled: true, code: 0, signal: null, shouldClose: true },
+    { enabled: true, code: 1, signal: null, shouldClose: true },
+    { enabled: true, code: 0, signal: 15, shouldClose: false },
+    { enabled: false, code: 0, signal: null, shouldClose: false },
+  ])(
+    'handles the last Project shell exit (enabled $enabled, code $code, signal $signal)',
+    ({ enabled, code, signal, shouldClose }) => {
+      // Given: a Project with one terminal and a policy that always confirms manual closes.
+      const project: Workspace = {
+        ...workspace,
+        kind: 'project',
+        panes: [{ ...workspace.panes[0]!, ptyId: 'pty-1' }],
+      };
+      setWorkspaces([project], project.id);
+      useSettingsStore.setState({
+        settings: {
+          ...DEFAULT_APP_SETTINGS,
+          app: { ...DEFAULT_APP_SETTINGS.app, tabCloseConfirm: 'always' },
+          terminal: { ...DEFAULT_APP_SETTINGS.terminal, closePaneOnExit: enabled },
+        },
+      });
+      render(<MainTerminalArea />);
+
+      // When: the Project's terminal reports the specified process exit.
+      ptyExitStatus = { code, signal };
+      fireEvent.click(screen.getByTestId('terminal-exit-pty'));
+
+      // Then: auto-close follows the setting and exit signal. It bypasses requestWorkspaceClose,
+      // which would prompt for confirmation under the manual-close policy above.
+      const updated = useWorkspaceStore.getState().workspaces[0];
+      expect(updated?.isOpen).toBe(!shouldClose);
+      expect(updated?.panes).toEqual(workspace.panes);
+      expect(window.api.window.confirmCloseWorkspace).not.toHaveBeenCalled();
+    },
+  );
 
   it('removes the pane via closePaneOnExit when its PTY exits and the setting is on', () => {
     // Given: a tab with two panes, both having live PTY ids, and the close-pane-on-exit default.

@@ -1,4 +1,5 @@
 import type * as nodePty from 'node-pty';
+import type { PtyExitEvent } from '../../shared/api-types';
 import type { PaneRuntimeSignal } from '../../shared/pane-runtime-signal';
 import type { Logger } from '../logging/logger';
 import type { ShellIntegrationInjector } from '../shell-integration/injector';
@@ -15,11 +16,6 @@ export interface PtyCreateOptions {
 export interface PtyDataEvent {
   id: string;
   data: string;
-}
-
-export interface PtyExitEvent {
-  id: string;
-  code: number;
 }
 
 export interface PtyCreateEvent {

@@ -11,7 +11,6 @@ import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { terminalHostRegistry } from '../../terminal-host/terminalHostRegistry';
 import { TerminalFindBar } from '../terminal/TerminalFindBar';
 import { TerminalView } from '../terminal/TerminalView';
-import type { PtyIdChangeReason } from '../terminal/useTerminal';
 
 // Map Electron accelerator tokens to macOS keyboard symbols used in tooltip / aria-label hints.
 // macOS-only project, so only the modifier names emitted by `keyboard-shortcuts.ts` are listed.
@@ -130,20 +129,18 @@ export function PaneCell({
         initialCommand={pane.initialCommand}
         isActive={isActive}
         paneId={pane.id}
-        onPtyIdChange={(ptyId: string | null, reason: PtyIdChangeReason) => {
-          // A null PTY id can mean either process exit or React unmount. Both retire the old
-          // runtime id, but only a real exit should trigger close-pane-on-exit; unmounts also occur
-          // during tab/workspace moves and should not mutate the pane tree.
-          if (ptyId === null && pane.ptyId) {
-            removePaneInfo(pane.ptyId);
-            if (reason === 'exit' && closePaneOnExitEnabled) {
-              // On PTY exit, drop the pane (and the tab if this was the only pane left). The action
-              // is intentionally skipped for unmount cleanup so moving a tab between workspaces does
-              // not look like the shell exited.
-              closePaneOnExit(pane.id);
-            }
+        onPtyLifecycle={(event) => {
+          if (event.type === 'created') {
+            setPanePtyId(pane.id, event.id);
+            return;
           }
-          setPanePtyId(pane.id, ptyId);
+
+          removePaneInfo(event.type === 'exit' ? event.exit.id : event.id);
+          setPanePtyId(pane.id, null);
+          // Unmounts can occur during workspace changes and must not mutate the saved pane layout.
+          if (event.type === 'exit' && closePaneOnExitEnabled) {
+            closePaneOnExit(pane.id, event.exit.signal);
+          }
         }}
       />
       {/* The Find bar and the hover toolbar share the top-right corner as one column, so the
