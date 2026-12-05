@@ -1,5 +1,6 @@
 import type { IPty, IPtyForkOptions } from 'node-pty';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vite-plus/test';
+import type { PtyExitEvent } from '../../shared/api-types';
 import { createLogger, type LogRecord, type LogTransport } from '../logging/logger';
 import type { ShellIntegrationInjector } from '../shell-integration/injector';
 import { PtyManager } from './pty-manager';
@@ -8,7 +9,6 @@ import type {
   PtyCreateEvent,
   PtyDataEvent,
   PtyDisposeEvent,
-  PtyExitEvent,
   PtySignalEvent,
   PtySpawn,
 } from './types';
@@ -20,14 +20,14 @@ interface FakePty extends IPty {
   resize: Mock<IPty['resize']>;
   kill: Mock<IPty['kill']>;
   emitData: (data: string) => void;
-  emitExit: (exitCode: number) => void;
+  emitExit: (exitCode: number, signal?: number) => void;
   dataDisposable: { dispose: Mock<() => void> };
   exitDisposable: { dispose: Mock<() => void> };
 }
 
 function createFakePty(): FakePty {
   let dataListener: ((data: string) => void) | null = null;
-  let exitListener: ((event: { exitCode: number }) => void) | null = null;
+  let exitListener: ((event: { exitCode: number; signal?: number }) => void) | null = null;
 
   const dataDisposable = { dispose: vi.fn<() => void>() };
   const exitDisposable = { dispose: vi.fn<() => void>() };
@@ -44,7 +44,7 @@ function createFakePty(): FakePty {
       dataListener = listener;
       return dataDisposable;
     }),
-    onExit: vi.fn((listener: (event: { exitCode: number }) => void) => {
+    onExit: vi.fn((listener: (event: { exitCode: number; signal?: number }) => void) => {
       exitListener = listener;
       return exitDisposable;
     }),
@@ -57,8 +57,8 @@ function createFakePty(): FakePty {
     emitData: (data: string) => {
       dataListener?.(data);
     },
-    emitExit: (exitCode: number) => {
-      exitListener?.({ exitCode });
+    emitExit: (exitCode: number, signal?: number) => {
+      exitListener?.({ exitCode, signal });
     },
   };
 }
@@ -260,21 +260,28 @@ describe('PtyManager', () => {
     expect(fakePty.resize).not.toHaveBeenCalledWith(120, 33);
   });
 
-  it('cleans up the PTY record when the process exits', () => {
-    // Given: a live PTY id owned by the manager.
-    const id = manager.create({ cwd: '/Users/tester' });
+  it.each([
+    { code: 0, nativeSignal: 0, signal: null },
+    { code: 7, nativeSignal: undefined, signal: null },
+    { code: 0, nativeSignal: 15, signal: 15 },
+  ])(
+    'cleans up the PTY record on exit (code $code, signal $nativeSignal)',
+    ({ code, nativeSignal, signal }) => {
+      // Given: a live PTY id owned by the manager.
+      const id = manager.create({ cwd: '/Users/tester' });
 
-    // When: the underlying process exits.
-    fakePty.emitExit(7);
-    manager.write(id, 'ignored');
+      // When: the underlying process exits.
+      fakePty.emitExit(code, nativeSignal);
+      manager.write(id, 'ignored');
 
-    // Then: exit is reported and stale renderer operations no longer reach the old process.
-    expect(onExit).toHaveBeenCalledWith({ id, code: 7 });
-    expect(fakePty.dataDisposable.dispose).toHaveBeenCalledOnce();
-    expect(fakePty.exitDisposable.dispose).toHaveBeenCalledOnce();
-    expect(onDispose).toHaveBeenCalledWith({ id });
-    expect(fakePty.write).not.toHaveBeenCalledWith('ignored');
-  });
+      // Then: exit is reported and stale renderer operations no longer reach the old process.
+      expect(onExit).toHaveBeenCalledWith({ id, code, signal });
+      expect(fakePty.dataDisposable.dispose).toHaveBeenCalledOnce();
+      expect(fakePty.exitDisposable.dispose).toHaveBeenCalledOnce();
+      expect(onDispose).toHaveBeenCalledWith({ id });
+      expect(fakePty.write).not.toHaveBeenCalledWith('ignored');
+    },
+  );
 
   it('emits terminal runtime signals while preserving raw PTY data forwarding', () => {
     // Given: a live PTY id and output containing a supported OSC signal.

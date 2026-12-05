@@ -98,9 +98,10 @@ export class PtyManager {
       parser.applyChunk(data);
       this.callbacks.onData({ id, data });
     });
-    const exitDisposable = proc.onExit(({ exitCode }) => {
+    const exitDisposable = proc.onExit(({ exitCode, signal }) => {
       this.disposeRecord(id);
-      this.callbacks.onExit({ id, code: exitCode });
+      // node-pty can report exitCode 0 for a signaled process and signal 0 for a normal exit.
+      this.callbacks.onExit({ id, code: exitCode, signal: signal || null });
     });
 
     // Store listener disposables with the PTY so exit-driven cleanup and explicit disposal follow

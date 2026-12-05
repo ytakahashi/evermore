@@ -9,7 +9,7 @@ import type {
   Tunnel,
   TunnelStatus,
 } from '../shared/types';
-import type { Api, PtyCreateRequest, SettingsUpdate } from '../shared/api-types';
+import type { Api, PtyCreateRequest, PtyExitEvent, SettingsUpdate } from '../shared/api-types';
 
 // Each pane subscribes its own callback via onData/onExit. Registering a new ipcRenderer.on()
 // per pane would exceed Node's default 10-listener limit with many open panes. A single
@@ -27,7 +27,7 @@ import type { Api, PtyCreateRequest, SettingsUpdate } from '../shared/api-types'
 // own callback, so this asymmetry is not observed in practice; it is noted here so a future
 // subscriber that does mutate during dispatch does not treat the ordering as accidental.
 const ptyDataSubscribers = new Map<symbol, (id: string, data: string) => void>();
-const ptyExitSubscribers = new Map<symbol, (id: string, code: number) => void>();
+const ptyExitSubscribers = new Map<symbol, (event: PtyExitEvent) => void>();
 const paneInfoChangedSubscribers = new Map<symbol, (info: PaneRuntimeInfo) => void>();
 const shortcutInvokeSubscribers = new Map<symbol, (actionId: KeyboardShortcutActionId) => void>();
 const tunnelStatusChangedSubscribers = new Map<
@@ -43,9 +43,9 @@ ipcRenderer.on(IPC.PTY_DATA, (_: unknown, payload: { id: string; data: string })
   }
 });
 
-ipcRenderer.on(IPC.PTY_EXIT, (_: unknown, payload: { id: string; code: number }) => {
+ipcRenderer.on(IPC.PTY_EXIT, (_: unknown, payload: PtyExitEvent) => {
   for (const cb of ptyExitSubscribers.values()) {
-    cb(payload.id, payload.code);
+    cb(payload);
   }
 });
 
@@ -100,7 +100,7 @@ const api = {
         ptyDataSubscribers.delete(token);
       };
     },
-    onExit: (cb: (id: string, code: number) => void): (() => void) => {
+    onExit: (cb: (event: PtyExitEvent) => void): (() => void) => {
       const token = Symbol();
       ptyExitSubscribers.set(token, cb);
       return (): void => {

@@ -1,14 +1,14 @@
 import { act, render, waitFor } from '@testing-library/react';
 import type { Mock } from 'vite-plus/test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import type { PtyCreateRequest } from '../../../../shared/api-types';
+import type { PtyCreateRequest, PtyExitEvent } from '../../../../shared/api-types';
 import { DEFAULT_APP_SETTINGS } from '../../../../shared/settings-defaults';
 import type { AppSettings } from '../../../../shared/types';
 import { useUiStore } from '../../stores/uiStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { terminalHostRegistry } from '../../terminal-host/terminalHostRegistry';
 import { paneSearchRegistry } from '../../terminal-search/paneSearchRegistry';
-import { useTerminal, type PtyIdChangeReason } from './useTerminal';
+import { useTerminal, type PtyLifecycleEvent } from './useTerminal';
 
 const commandIntegrationMock = vi.hoisted(() => ({
   attach: vi.fn(),
@@ -147,14 +147,14 @@ interface PtyApiMock {
   resize: ReturnType<typeof vi.fn<(id: string, cols: number, rows: number) => Promise<void>>>;
   dispose: ReturnType<typeof vi.fn<(id: string) => Promise<void>>>;
   onData: ReturnType<typeof vi.fn<(cb: (id: string, data: string) => void) => () => void>>;
-  onExit: ReturnType<typeof vi.fn<(cb: (id: string, code: number) => void) => () => void>>;
+  onExit: ReturnType<typeof vi.fn<(cb: (event: PtyExitEvent) => void) => () => void>>;
 }
 
 interface TestTerminalProps {
   cwd?: string;
   initialCommand?: string;
   isActive?: boolean;
-  onPtyIdChange?: (ptyId: string | null, reason: PtyIdChangeReason) => void;
+  onPtyLifecycle?: (event: PtyLifecycleEvent) => void;
   paneId?: string;
 }
 
@@ -162,14 +162,14 @@ function TestTerminal({
   cwd = '/Users/tester/project',
   initialCommand,
   isActive = true,
-  onPtyIdChange,
+  onPtyLifecycle,
   paneId = 'pane-1',
 }: TestTerminalProps): React.JSX.Element {
   const { containerRef } = useTerminal({
     cwd,
     initialCommand,
     isActive,
-    onPtyIdChange,
+    onPtyLifecycle,
     paneId,
   });
 
@@ -182,7 +182,7 @@ describe('useTerminal', () => {
   let ptyApi: PtyApiMock;
   let dataCleanup: Mock<() => void>;
   let exitCleanup: Mock<() => void>;
-  let exitListener: ((id: string, code: number) => void) | null;
+  let exitListener: ((event: PtyExitEvent) => void) | null;
   let dataListener: ((id: string, data: string) => void) | null;
   let resizeObserverCallback: (() => void) | null;
   let clipboardWriteText: Mock<(text: string) => Promise<void>>;
@@ -513,7 +513,7 @@ describe('useTerminal', () => {
     });
 
     // When: the backing PTY exits but the pane remains mounted.
-    exitListener?.('pty-1', 0);
+    exitListener?.({ id: 'pty-1', code: 0, signal: null });
 
     // Then: the attachment remains available until the pane itself is closed.
     expect(commandIntegrationMock.dispose).not.toHaveBeenCalled();
@@ -521,17 +521,17 @@ describe('useTerminal', () => {
 
   it('reports PTY id lifecycle changes', async () => {
     // Given: a terminal pane receives a PTY id callback.
-    const onPtyIdChange = vi.fn<(ptyId: string | null, reason: PtyIdChangeReason) => void>();
-    const { unmount } = render(<TestTerminal onPtyIdChange={onPtyIdChange} />);
+    const onPtyLifecycle = vi.fn<(event: PtyLifecycleEvent) => void>();
+    const { unmount } = render(<TestTerminal onPtyLifecycle={onPtyLifecycle} />);
 
     // When: the PTY is created and then the pane unmounts.
     await waitFor(() => {
-      expect(onPtyIdChange).toHaveBeenCalledWith('pty-1', 'created');
+      expect(onPtyLifecycle).toHaveBeenCalledWith({ type: 'created', id: 'pty-1' });
     });
     unmount();
 
     // Then: the owning pane can clear its runtime id without treating unmount as process exit.
-    expect(onPtyIdChange).toHaveBeenCalledWith(null, 'unmount');
+    expect(onPtyLifecycle).toHaveBeenCalledWith({ type: 'unmount', id: 'pty-1' });
   });
 
   it('writes the initial command once after PTY creation', async () => {
@@ -687,19 +687,24 @@ describe('useTerminal', () => {
     );
   });
 
-  it('clears the PTY id when the process exits', async () => {
+  it.each([
+    { code: 7, signal: null, message: '[process exited with code 7]' },
+    { code: 0, signal: 15, message: '[process terminated by signal 15]' },
+  ])('reports the PTY exit and prints $message', async ({ code, signal, message }) => {
     // Given: a mounted terminal with an active PTY id.
-    const onPtyIdChange = vi.fn<(ptyId: string | null, reason: PtyIdChangeReason) => void>();
-    render(<TestTerminal onPtyIdChange={onPtyIdChange} />);
+    const onPtyLifecycle = vi.fn<(event: PtyLifecycleEvent) => void>();
+    render(<TestTerminal onPtyLifecycle={onPtyLifecycle} />);
     await waitFor(() => {
-      expect(onPtyIdChange).toHaveBeenCalledWith('pty-1', 'created');
+      expect(onPtyLifecycle).toHaveBeenCalledWith({ type: 'created', id: 'pty-1' });
     });
 
     // When: main reports process exit.
-    exitListener?.('pty-1', 0);
+    const exit = { id: 'pty-1', code, signal };
+    exitListener?.(exit);
 
     // Then: the pane runtime id is cleared.
-    expect(onPtyIdChange).toHaveBeenCalledWith(null, 'exit');
+    expect(onPtyLifecycle).toHaveBeenCalledWith({ type: 'exit', exit });
+    expect(xtermMock.terminalInstances[0]?.writeln).toHaveBeenCalledWith(message);
   });
 
   it('writes PTY output to xterm only for the active PTY id', async () => {

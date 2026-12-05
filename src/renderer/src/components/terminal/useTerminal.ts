@@ -7,6 +7,7 @@ import { Terminal } from '@xterm/xterm';
 import { terminalHostRegistry } from '../../terminal-host/terminalHostRegistry';
 import { paneSearchRegistry } from '../../terminal-search/paneSearchRegistry';
 import { useResizeObserver } from '../../hooks/useResizeObserver';
+import type { PtyExitEvent } from '../../../../shared/api-types';
 import { DEFAULT_APP_SETTINGS } from '../../../../shared/settings-defaults';
 import { TERMINAL_FIND_RESULT_LIMIT } from '../../../../shared/terminal-constants';
 import { selectIsWorkspaceInteractive, useUiStore } from '../../stores/uiStore';
@@ -16,13 +17,16 @@ import { createPaneSearchSource } from './pane-search-source';
 import { TerminalFindController } from './terminal-find';
 import { terminalTheme } from './theme';
 
-export type PtyIdChangeReason = 'created' | 'exit' | 'unmount';
+export type PtyLifecycleEvent =
+  | { type: 'created'; id: string }
+  | { type: 'unmount'; id: string }
+  | { type: 'exit'; exit: PtyExitEvent };
 
 interface UseTerminalOptions {
   cwd: string;
   initialCommand?: string;
   isActive?: boolean;
-  onPtyIdChange?: (ptyId: string | null, reason: PtyIdChangeReason) => void;
+  onPtyLifecycle?: (event: PtyLifecycleEvent) => void;
   paneId?: string;
 }
 
@@ -36,7 +40,7 @@ interface UseTerminalResult {
  * The hook owns the renderer-only terminal lifecycle: xterm/addon setup, fit/resize updates,
  * settings application, PTY creation/disposal, PTY data forwarding, focus handling, and optional
  * initial command injection. Pane runtime state itself is owned by the main process; the hook only
- * reports the PTY id to the caller and never interprets the terminal input stream.
+ * reports PTY lifecycle events to the caller and never interprets the terminal input stream.
  */
 export function useTerminal(options: UseTerminalOptions): UseTerminalResult {
   // Subscribe to a boolean rather than `activeView` so unrelated view changes do not re-render
@@ -51,7 +55,7 @@ export function useTerminal(options: UseTerminalOptions): UseTerminalResult {
   const initialOptionsRef = useRef(options);
   const initialCommandWrittenPtyIdsRef = useRef(new Set<string>());
   const isActiveRef = useRef(options.isActive ?? false);
-  const onPtyIdChangeRef = useRef(options.onPtyIdChange);
+  const onPtyLifecycleRef = useRef(options.onPtyLifecycle);
   const cursorStyle = useSettingsStore(
     (state) => state.settings?.terminal.cursorStyle ?? DEFAULT_APP_SETTINGS.terminal.cursorStyle,
   );
@@ -157,8 +161,8 @@ export function useTerminal(options: UseTerminalOptions): UseTerminalResult {
   }, [options.isActive]);
 
   useEffect(() => {
-    onPtyIdChangeRef.current = options.onPtyIdChange;
-  }, [options.onPtyIdChange]);
+    onPtyLifecycleRef.current = options.onPtyLifecycle;
+  }, [options.onPtyLifecycle]);
 
   useResizeObserver(containerRef, fitAndResize);
 
@@ -273,12 +277,16 @@ export function useTerminal(options: UseTerminalOptions): UseTerminalResult {
         terminal.write(data);
       }
     });
-    const exitCleanup = ptyApi.onExit((id, code) => {
-      if (id === ptyIdRef.current) {
+    const exitCleanup = ptyApi.onExit((exit) => {
+      if (exit.id === ptyIdRef.current) {
         terminal.writeln('');
-        terminal.writeln(`[process exited with code ${code}]`);
+        terminal.writeln(
+          exit.signal === null
+            ? `[process exited with code ${exit.code}]`
+            : `[process terminated by signal ${exit.signal}]`,
+        );
         ptyIdRef.current = null;
-        onPtyIdChangeRef.current?.(null, 'exit');
+        onPtyLifecycleRef.current?.({ type: 'exit', exit });
       }
     });
     // Keystrokes are forwarded to the PTY and nowhere else. Pane runtime state is derived in the
@@ -310,7 +318,7 @@ export function useTerminal(options: UseTerminalOptions): UseTerminalResult {
         }
 
         ptyIdRef.current = id;
-        onPtyIdChangeRef.current?.(id, 'created');
+        onPtyLifecycleRef.current?.({ type: 'created', id });
         fitAndResize();
         focusIfActive();
 
@@ -330,7 +338,7 @@ export function useTerminal(options: UseTerminalOptions): UseTerminalResult {
       const ptyId = ptyIdRef.current;
       ptyIdRef.current = null;
       if (ptyId) {
-        onPtyIdChangeRef.current?.(null, 'unmount');
+        onPtyLifecycleRef.current?.({ type: 'unmount', id: ptyId });
         void ptyApi.dispose(ptyId);
       }
       inputDisposable.dispose();

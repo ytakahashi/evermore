@@ -1,12 +1,12 @@
 import '@xterm/xterm/css/xterm.css';
 
-import { useTerminal, type PtyIdChangeReason } from './useTerminal';
+import { useTerminal, type PtyLifecycleEvent } from './useTerminal';
 
 interface TerminalViewProps {
   cwd?: string;
   initialCommand?: string;
   isActive?: boolean;
-  onPtyIdChange?: (ptyId: string | null, reason: PtyIdChangeReason) => void;
+  onPtyLifecycle?: (event: PtyLifecycleEvent) => void;
   paneId?: string;
 }
 
@@ -17,14 +17,14 @@ export function TerminalView({
   cwd = '',
   initialCommand,
   isActive = false,
-  onPtyIdChange,
+  onPtyLifecycle,
   paneId,
 }: TerminalViewProps): React.JSX.Element {
   const { containerRef } = useTerminal({
     cwd,
     initialCommand,
     isActive,
-    onPtyIdChange,
+    onPtyLifecycle,
     paneId,
   });
 
