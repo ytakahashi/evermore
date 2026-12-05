@@ -6,6 +6,8 @@ export const terminalTheme: ITheme = {
   cursor: '#FF6EA0',
   cursorAccent: '#03060E',
   selectionBackground: 'rgba(255, 110, 160, 0.25)',
+  // Hide the ruler outline while keeping Find markers visible. xterm rejects the `transparent` keyword.
+  overviewRulerBorder: '#00000000',
 
   black: '#1A1F2E',
   red: '#F87171',
