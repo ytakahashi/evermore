@@ -295,6 +295,13 @@ The renderer is a single React 19 app rendered into `#root` by `main.tsx` with `
   debounced content updates. Main `update()` replaces a record in place, so a late content save
   cannot undo ordering. Failed moves set the renderer's `error` without rollback; this state does
   not imply a visible error notification in the normal workspace view.
+- **Sidebar drag reordering issues a move only when the visible project order changes.**
+  `resolveWorkspaceDropAnchor()` maps every visible gap to one anchor (the project below it with
+  `before` for upward moves, the project above it with `after` for downward moves), so both edges of
+  a gap and the matching context-menu move persist the same order, and drops that keep the visible
+  order, even across closed records, issue nothing. Drops go through the same store `moveWorkspace`
+  action as the context menu. Workspace and tab drags are recognized separately by their own marker
+  MIME and drag source, so neither drag's handlers react to the other.
 - **The renderer must not block on IPC errors.** Connection / tunnel stores preserve the last
   successful snapshot on failure so the sidebar keeps showing usable controls.
 - **Workspace persistence is debounced** in the renderer (`workspaceStore`) and flushed via

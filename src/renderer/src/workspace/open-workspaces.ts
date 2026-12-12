@@ -6,19 +6,41 @@ interface WorkspaceMoveAnchor {
   edge: DropEdge;
 }
 
-/** Resolves a sidebar drop onto home to the first visible project, since home cannot be an anchor. */
+/**
+ * Resolves a sidebar drop of `sourceWorkspaceId` next to the hovered entry into a storage move.
+ *
+ * Returns null when the drop would not change the visible project order: the source is not an open
+ * project, the target is missing or is the source itself, or the insertion slot equals the source's
+ * current slot. Home cannot be an anchor, so dropping onto it means "before the first project".
+ *
+ * Every visible gap maps to exactly one anchor (the project after the gap with `before` for upward
+ * moves, the project before it with `after` for downward moves). Hovering the bottom of one project
+ * and the top of the next therefore yields the same storage result, and a one-step move matches the
+ * context menu's Move up / Move down.
+ */
 export function resolveWorkspaceDropAnchor(
   sidebarWorkspaces: readonly Workspace[],
+  sourceWorkspaceId: string,
   targetWorkspaceId: string,
   edge: DropEdge,
 ): WorkspaceMoveAnchor | null {
-  const target = findOpenWorkspace(sidebarWorkspaces, targetWorkspaceId);
-  if (!target) return null;
-  if (target.kind === 'project') return { targetWorkspaceId, edge };
-  const firstProject = sidebarWorkspaces.find(
+  const projects = sidebarWorkspaces.filter(
     (workspace) => workspace.isOpen && workspace.kind === 'project',
   );
-  return firstProject ? { targetWorkspaceId: firstProject.id, edge: 'before' } : null;
+  const sourceIndex = projects.findIndex((workspace) => workspace.id === sourceWorkspaceId);
+  const target = findOpenWorkspace(sidebarWorkspaces, targetWorkspaceId);
+  if (sourceIndex === -1 || !target || target.id === sourceWorkspaceId) return null;
+
+  // Slot in the full visible project list, then shifted to the list without the source.
+  const targetIndex = projects.indexOf(target);
+  const slot = target.kind === 'home' ? 0 : targetIndex + (edge === 'after' ? 1 : 0);
+  const insertIndex = slot > sourceIndex ? slot - 1 : slot;
+  if (insertIndex === sourceIndex) return null;
+
+  const remaining = projects.filter((workspace) => workspace.id !== sourceWorkspaceId);
+  return insertIndex < sourceIndex
+    ? { targetWorkspaceId: remaining[insertIndex].id, edge: 'before' }
+    : { targetWorkspaceId: remaining[insertIndex - 1].id, edge: 'after' };
 }
 
 /** Resolves a menu move to the adjacent visible project, skipping home and closed entries. */

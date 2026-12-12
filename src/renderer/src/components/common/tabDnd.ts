@@ -1,6 +1,6 @@
-import type { DropEdge } from '../../../../shared/workspace-order';
+import type { DropEdge } from './dropEdge';
 
-export type { DropEdge } from '../../../../shared/workspace-order';
+export { resolveDropEdge, type Axis, type Bounds, type DropEdge, type Point } from './dropEdge';
 
 /**
  * Shared helpers for the native HTML5 drag-and-drop used to reorder workspace tabs (horizontally in
@@ -13,36 +13,6 @@ export type { DropEdge } from '../../../../shared/workspace-order';
  * `dataTransfer.types`) without reading its payload.
  */
 export const TAB_DND_MIME = 'application/x-evermore-tab';
-
-/** Layout axis of a tab list: the TabBar is horizontal, the sidebar tree is vertical. */
-export type Axis = 'horizontal' | 'vertical';
-
-export interface Point {
-  x: number;
-  y: number;
-}
-
-export interface Bounds {
-  left: number;
-  right: number;
-  top: number;
-  bottom: number;
-}
-
-/**
- * Returns whether a pointer at `point` is closer to the leading (`'before'`) or trailing (`'after'`)
- * side of `bounds` along `axis`. Kept pure (numbers in, edge out) so the midpoint logic is unit
- * tested without a DOM; callers pass `event.clientX/Y` and `getBoundingClientRect()`.
- */
-export function resolveDropEdge(axis: Axis, point: Point, bounds: Bounds): DropEdge {
-  if (axis === 'horizontal') {
-    const midpoint = (bounds.left + bounds.right) / 2;
-    return point.x < midpoint ? 'before' : 'after';
-  }
-
-  const midpoint = (bounds.top + bounds.bottom) / 2;
-  return point.y < midpoint ? 'before' : 'after';
-}
 
 /**
  * Translates a hovered tab's display index and drop edge into the `toIndex` argument of

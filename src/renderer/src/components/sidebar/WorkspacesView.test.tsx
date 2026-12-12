@@ -38,8 +38,9 @@ function createDataTransfer(): DataTransfer {
  * to the `'after'` edge regardless of the coordinates supplied below. The DnD tests are therefore
  * written to assert `'after'`-edge outcomes only; the `'before'` edge cannot be exercised here and
  * is covered instead by the pure `resolveDropEdge` / `toInsertIndex` / `toReorderIndex` unit tests
- * in `common/tabDnd.test.ts`. To distinguish a positional insert from an append, drop onto a
- * non-last tab so the resolved `'after'` index still lands mid-list.
+ * in `common/dropEdge.test.ts` and `common/tabDnd.test.ts`. To distinguish a positional insert
+ * from an append, drop onto a non-last tab so the resolved `'after'` index still lands mid-list. The
+ * workspace drag tests dispatch their own events with `clientY` instead (see that describe block).
  */
 
 const workspace1: Workspace = {
@@ -1687,6 +1688,486 @@ describe('WorkspacesView', () => {
       'workspace-2-tab-2',
     ]);
     expect(useTabDragStore.getState().dragging).toBeNull();
+  });
+
+  describe('Workspace drag reordering', () => {
+    // jsdom does not forward coordinates from `fireEvent.dragOver` / `fireEvent.drop`, so these
+    // tests dispatch bubbling, cancelable events with an explicit `clientY` and pin every rect to
+    // one header-sized box: y=105 is the top half and y=115 the bottom half of any header.
+    const HEADER_RECT = {
+      top: 100,
+      bottom: 120,
+      left: 0,
+      right: 200,
+      x: 0,
+      y: 100,
+      width: 200,
+      height: 20,
+      toJSON: () => ({}),
+    } as DOMRect;
+    const TOP_HALF = 105;
+    const BOTTOM_HALF = 115;
+
+    const project = (id: string, name: string, isOpen = true): Workspace => ({
+      id,
+      name,
+      kind: 'project',
+      isOpen,
+      rootPath: `/Users/tester/${id}`,
+      tabs: [
+        {
+          id: `${id}-tab-1`,
+          name: `${id}-tab`,
+          isCustomName: false,
+          layout: { type: 'leaf', paneId: `${id}-pane-1` },
+          activePaneId: `${id}-pane-1`,
+        },
+      ],
+      panes: [{ id: `${id}-pane-1`, cwd: `/Users/tester/${id}` }],
+      activeTabId: `${id}-tab-1`,
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    const alpha = project('alpha', 'Alpha');
+    const beta = project('beta', 'Beta');
+    const gamma = project('gamma', 'Gamma');
+
+    const order = (): string[] =>
+      useWorkspaceStore.getState().workspaces.map((workspace) => workspace.id);
+
+    const startDrag = (name: string): DataTransfer => {
+      const dataTransfer = createDataTransfer();
+      fireEvent.dragStart(screen.getByRole('button', { name }), { dataTransfer });
+      return dataTransfer;
+    };
+
+    /** Dispatches a drag event and returns false when a handler called preventDefault. */
+    const dispatchDrag = (
+      target: Element,
+      type: 'dragover' | 'drop',
+      dataTransfer: DataTransfer,
+      clientY = BOTTOM_HALF,
+    ): boolean => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientY });
+      Object.defineProperty(event, 'dataTransfer', { value: dataTransfer });
+      let notPrevented = true;
+      act(() => {
+        notPrevented = target.dispatchEvent(event);
+      });
+      return notPrevented;
+    };
+
+    const indicatorOf = (
+      container: HTMLElement,
+    ): { workspaceId: string | null; edge: string | null } | null => {
+      const indicators = container.querySelectorAll('[data-workspace-drop-indicator]');
+      expect(indicators.length).toBeLessThanOrEqual(1);
+      const indicator = indicators[0];
+      return indicator
+        ? {
+            workspaceId: indicator.parentElement?.getAttribute('data-workspace-drop-group') ?? null,
+            edge: indicator.getAttribute('data-workspace-drop-indicator'),
+          }
+        : null;
+    };
+
+    const headerButton = (name: string): HTMLElement => screen.getByRole('button', { name });
+
+    // `fireEvent.dragLeave` drops `relatedTarget` in jsdom, so build the event directly.
+    const dispatchDragLeave = (target: Element, relatedTarget: Element): void => {
+      act(() => {
+        target.dispatchEvent(new MouseEvent('dragleave', { bubbles: true, relatedTarget }));
+      });
+    };
+
+    beforeEach(() => {
+      vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(HEADER_RECT);
+      useWorkspaceStore.setState({
+        workspaces: [workspace1, alpha, beta, gamma],
+        activeWorkspaceId: beta.id,
+      });
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('only lets projects start a drag', () => {
+      // Given: home and projects are listed.
+      render(<WorkspacesView />);
+      // When / Then: project name buttons are draggable and home is not.
+      expect(headerButton('Alpha')).toHaveAttribute('draggable', 'true');
+      expect(headerButton('Default')).not.toHaveAttribute('draggable', 'true');
+    });
+
+    it('places a project before or after a header by pointer half and preserves selection and disclosure', () => {
+      // Given: Beta is active and Alpha is collapsed.
+      const { container } = render(<WorkspacesView />);
+      fireEvent.click(screen.getByRole('button', { name: 'Collapse Alpha' }));
+
+      // When: Gamma hovers the top half of Alpha's header.
+      const dataTransfer = startDrag('Gamma');
+      expect(dispatchDrag(headerButton('Alpha'), 'dragover', dataTransfer, TOP_HALF)).toBe(false);
+      // Then: the line sits before Alpha.
+      expect(indicatorOf(container)).toEqual({ workspaceId: alpha.id, edge: 'before' });
+
+      // When: it moves to the bottom half of Alpha's header.
+      expect(dispatchDrag(headerButton('Alpha'), 'dragover', dataTransfer, BOTTOM_HALF)).toBe(
+        false,
+      );
+      // Then: the same gap is drawn from the project below it, the anchor an upward move uses.
+      expect(indicatorOf(container)).toEqual({ workspaceId: beta.id, edge: 'before' });
+
+      // When: Gamma is dropped on the top half of Alpha's header.
+      dispatchDrag(headerButton('Alpha'), 'drop', dataTransfer, TOP_HALF);
+
+      // Then: exactly one move is issued and the UI state stays the same.
+      expect(window.api.workspace.move).toHaveBeenCalledExactlyOnceWith({
+        workspaceId: gamma.id,
+        targetWorkspaceId: alpha.id,
+        edge: 'before',
+      });
+      expect(order()).toEqual([workspace1.id, gamma.id, alpha.id, beta.id]);
+      expect(indicatorOf(container)).toBeNull();
+      expect(useWorkspaceStore.getState().activeWorkspaceId).toBe(beta.id);
+      expect(headerButton('Beta')).toHaveAttribute('aria-current', 'page');
+      expect(screen.getByRole('button', { name: 'Expand Alpha' })).toHaveAttribute(
+        'aria-expanded',
+        'false',
+      );
+      expect(screen.getByRole('button', { name: 'Collapse Beta' })).toBeInTheDocument();
+    });
+
+    it('treats rows beneath an expanded header as after the whole group', () => {
+      // Given: Beta is expanded with a tab row and a pane row.
+      const { container } = render(<WorkspacesView />);
+      const dataTransfer = startDrag('Alpha');
+
+      // When: Alpha hovers Beta's tab row in its top half, then Beta's pane row.
+      dispatchDrag(
+        screen.getByRole('button', { name: 'beta-tab (1 pane)' }),
+        'dragover',
+        dataTransfer,
+        TOP_HALF,
+      );
+      // Then: the line is after the whole Beta group either way.
+      expect(indicatorOf(container)).toEqual({ workspaceId: beta.id, edge: 'after' });
+      const paneRow = screen.getByRole('button', { name: /\.\.\.\/tester\/beta/ });
+      dispatchDrag(paneRow, 'dragover', dataTransfer, TOP_HALF);
+      expect(indicatorOf(container)).toEqual({ workspaceId: beta.id, edge: 'after' });
+
+      // When: it is dropped on the bottom drop zone of Beta.
+      const bottomZone = container.querySelector('[data-workspace-bottom-drop-zone="beta"]');
+      expect(bottomZone).toBeInstanceOf(HTMLElement);
+      dispatchDrag(bottomZone as HTMLElement, 'drop', dataTransfer, TOP_HALF);
+
+      // Then: Alpha moves after Beta.
+      expect(order()).toEqual([workspace1.id, beta.id, alpha.id, gamma.id]);
+    });
+
+    it('maps drops anywhere in the home group to just after home', () => {
+      // Given: home is stored between projects, so the sidebar still pins it first.
+      useWorkspaceStore.setState({ workspaces: [alpha, workspace1, beta, gamma] });
+      const { container } = render(<WorkspacesView />);
+      const dataTransfer = startDrag('Gamma');
+
+      // When: Gamma hovers the top half of home and then home's tab row.
+      dispatchDrag(headerButton('Default'), 'dragover', dataTransfer, TOP_HALF);
+      // Then: the line is before the first project.
+      expect(indicatorOf(container)).toEqual({ workspaceId: alpha.id, edge: 'before' });
+      dispatchDrag(screen.getByRole('button', { name: 'zsh (1 pane)' }), 'dragover', dataTransfer);
+      expect(indicatorOf(container)).toEqual({ workspaceId: alpha.id, edge: 'before' });
+
+      // When: it is dropped there.
+      dispatchDrag(screen.getByRole('button', { name: 'zsh (1 pane)' }), 'drop', dataTransfer);
+
+      // Then: Gamma lands before the first project, regardless of home's stored index.
+      expect(window.api.workspace.move).toHaveBeenCalledExactlyOnceWith({
+        workspaceId: gamma.id,
+        targetWorkspaceId: alpha.id,
+        edge: 'before',
+      });
+      expect(order()).toEqual([gamma.id, alpha.id, workspace1.id, beta.id]);
+    });
+
+    it('shows no line and issues no move when the visible order would not change', () => {
+      // Given: a closed project is stored between Alpha and Beta.
+      const closed = project('closed', 'Closed', false);
+      useWorkspaceStore.setState({ workspaces: [workspace1, alpha, closed, beta, gamma] });
+      const { container } = render(<WorkspacesView />);
+      const dataTransfer = startDrag('Alpha');
+      const targets: Array<[HTMLElement, number]> = [
+        [headerButton('Alpha'), TOP_HALF],
+        [headerButton('Alpha'), BOTTOM_HALF],
+        [screen.getByRole('button', { name: 'alpha-tab (1 pane)' }), TOP_HALF],
+        [headerButton('Default'), BOTTOM_HALF],
+        [headerButton('Beta'), TOP_HALF],
+      ];
+
+      for (const [target, clientY] of targets) {
+        // When: Alpha hovers and drops on a position that keeps the visible order.
+        expect(dispatchDrag(target, 'dragover', dataTransfer, clientY)).toBe(true);
+        // Then: no line is drawn.
+        expect(indicatorOf(container)).toBeNull();
+        dispatchDrag(target, 'drop', dataTransfer, clientY);
+      }
+
+      // Then: nothing is moved, even across the closed project.
+      expect(window.api.workspace.move).not.toHaveBeenCalled();
+      expect(order()).toEqual([workspace1.id, alpha.id, closed.id, beta.id, gamma.id]);
+    });
+
+    it('resolves both sides of one visible gap to the same anchor', () => {
+      // Given: a closed project is stored between Beta and Gamma.
+      const closed = project('closed', 'Closed', false);
+      useWorkspaceStore.setState({ workspaces: [workspace1, alpha, beta, closed, gamma] });
+      const { container } = render(<WorkspacesView />);
+      const dataTransfer = startDrag('Alpha');
+
+      // When: Alpha hovers the bottom of Beta and then the top of Gamma.
+      dispatchDrag(headerButton('Beta'), 'dragover', dataTransfer, BOTTOM_HALF);
+      const belowBeta = indicatorOf(container);
+      dispatchDrag(headerButton('Gamma'), 'dragover', dataTransfer, TOP_HALF);
+
+      // Then: both draw the same line, and the drop uses the same anchor.
+      expect(belowBeta).toEqual({ workspaceId: beta.id, edge: 'after' });
+      expect(indicatorOf(container)).toEqual(belowBeta);
+      dispatchDrag(headerButton('Gamma'), 'drop', dataTransfer, TOP_HALF);
+      expect(window.api.workspace.move).toHaveBeenCalledExactlyOnceWith({
+        workspaceId: alpha.id,
+        targetWorkspaceId: beta.id,
+        edge: 'after',
+      });
+      expect(order()).toEqual([workspace1.id, beta.id, alpha.id, closed.id, gamma.id]);
+    });
+
+    it('clears the drag on dragend and ignores later events without a new dragstart', () => {
+      // Given: a hovered workspace drag.
+      const { container } = render(<WorkspacesView />);
+      const dataTransfer = startDrag('Alpha');
+      dispatchDrag(headerButton('Gamma'), 'dragover', dataTransfer);
+      expect(indicatorOf(container)).not.toBeNull();
+
+      // When: the drag ends, e.g. by Escape or a drop outside the view.
+      fireEvent.dragEnd(headerButton('Alpha'), { dataTransfer });
+
+      // Then: the line is gone and stale events neither draw nor move.
+      expect(indicatorOf(container)).toBeNull();
+      expect(dispatchDrag(headerButton('Gamma'), 'dragover', dataTransfer)).toBe(true);
+      dispatchDrag(headerButton('Gamma'), 'drop', dataTransfer);
+      expect(indicatorOf(container)).toBeNull();
+      expect(window.api.workspace.move).not.toHaveBeenCalled();
+    });
+
+    it('clears the line when leaving the view and restores it on re-entry', () => {
+      // Given: a hovered workspace drag.
+      const { container } = render(<WorkspacesView />);
+      const dataTransfer = startDrag('Alpha');
+      dispatchDrag(headerButton('Gamma'), 'dragover', dataTransfer);
+
+      // When: the pointer moves between children of the view.
+      dispatchDragLeave(headerButton('Gamma'), headerButton('Beta'));
+      // Then: the line stays.
+      expect(indicatorOf(container)).toEqual({ workspaceId: gamma.id, edge: 'after' });
+
+      // When: the pointer leaves the view.
+      dispatchDragLeave(headerButton('Gamma'), document.body);
+      // Then: the line is gone.
+      expect(indicatorOf(container)).toBeNull();
+
+      // When: the pointer re-enters and drops.
+      dispatchDrag(headerButton('Gamma'), 'dragover', dataTransfer);
+      expect(indicatorOf(container)).toEqual({ workspaceId: gamma.id, edge: 'after' });
+      dispatchDrag(headerButton('Gamma'), 'drop', dataTransfer);
+
+      // Then: the move still happens once.
+      expect(window.api.workspace.move).toHaveBeenCalledOnce();
+      expect(order()).toEqual([workspace1.id, beta.id, gamma.id, alpha.id]);
+    });
+
+    it('cancels the drag when its source closes, even if the source reopens', () => {
+      // Given: Alpha is dragged over Gamma.
+      const { container } = render(<WorkspacesView />);
+      const dataTransfer = startDrag('Alpha');
+      dispatchDrag(headerButton('Gamma'), 'dragover', dataTransfer);
+
+      // When: Alpha's last shell exits and the project closes.
+      act(() => {
+        useWorkspaceStore.setState({
+          workspaces: [workspace1, { ...alpha, isOpen: false }, beta, gamma],
+        });
+      });
+
+      // Then: the line disappears and the drop is refused.
+      expect(indicatorOf(container)).toBeNull();
+      expect(dispatchDrag(headerButton('Gamma'), 'dragover', dataTransfer)).toBe(true);
+
+      // When: Alpha reopens while the same native drag continues.
+      act(() => {
+        useWorkspaceStore.setState({ workspaces: [workspace1, alpha, beta, gamma] });
+      });
+      dispatchDrag(headerButton('Gamma'), 'dragover', dataTransfer);
+      dispatchDrag(headerButton('Gamma'), 'drop', dataTransfer);
+
+      // Then: the invalidated drag stays inert.
+      expect(indicatorOf(container)).toBeNull();
+      expect(window.api.workspace.move).not.toHaveBeenCalled();
+    });
+
+    it('cancels the drag when its source closes and reopens with no drag event in between', () => {
+      // Given: Alpha is dragged over Gamma.
+      const { container } = render(<WorkspacesView />);
+      const dataTransfer = startDrag('Alpha');
+      dispatchDrag(headerButton('Gamma'), 'dragover', dataTransfer);
+
+      // When: Alpha closes and reopens before the next dragover reaches the view.
+      act(() => {
+        useWorkspaceStore.setState({
+          workspaces: [workspace1, { ...alpha, isOpen: false }, beta, gamma],
+        });
+      });
+      act(() => {
+        useWorkspaceStore.setState({ workspaces: [workspace1, alpha, beta, gamma] });
+      });
+      dispatchDrag(headerButton('Gamma'), 'dragover', dataTransfer);
+      dispatchDrag(headerButton('Gamma'), 'drop', dataTransfer);
+
+      // Then: the render that observed the close already ended the drag.
+      expect(indicatorOf(container)).toBeNull();
+      expect(window.api.workspace.move).not.toHaveBeenCalled();
+    });
+
+    it('cancels the drag when its source starts renaming', () => {
+      // Given: Alpha is dragged over Gamma.
+      const { container } = render(<WorkspacesView />);
+      const dataTransfer = startDrag('Alpha');
+      dispatchDrag(headerButton('Gamma'), 'dragover', dataTransfer);
+
+      // When: Alpha enters inline rename.
+      fireEvent.doubleClick(headerButton('Alpha'));
+
+      // Then: the line disappears and drops are ignored.
+      expect(screen.getByRole('textbox', { name: 'Rename Alpha' })).toBeInTheDocument();
+      expect(indicatorOf(container)).toBeNull();
+      dispatchDrag(headerButton('Gamma'), 'drop', dataTransfer);
+      expect(window.api.workspace.move).not.toHaveBeenCalled();
+    });
+
+    it('clears the line when the hovered project closes and validates the actual drop point', () => {
+      // Given: Alpha hovers Gamma.
+      const { container } = render(<WorkspacesView />);
+      const dataTransfer = startDrag('Alpha');
+      dispatchDrag(headerButton('Gamma'), 'dragover', dataTransfer);
+
+      // When: Gamma closes under the pointer.
+      act(() => {
+        useWorkspaceStore.setState({
+          workspaces: [workspace1, alpha, beta, { ...gamma, isOpen: false }],
+        });
+      });
+
+      // Then: the line disappears.
+      expect(indicatorOf(container)).toBeNull();
+
+      // When: the drop lands on Beta's bottom half instead.
+      dispatchDrag(headerButton('Beta'), 'drop', dataTransfer, BOTTOM_HALF);
+
+      // Then: the move uses the actual drop point.
+      expect(window.api.workspace.move).toHaveBeenCalledExactlyOnceWith({
+        workspaceId: alpha.id,
+        targetWorkspaceId: beta.id,
+        edge: 'after',
+      });
+    });
+
+    it('uses the drop point when it differs from the last hover', () => {
+      // Given: Gamma last hovered the bottom half of Alpha.
+      render(<WorkspacesView />);
+      const dataTransfer = startDrag('Gamma');
+      dispatchDrag(headerButton('Alpha'), 'dragover', dataTransfer, BOTTOM_HALF);
+
+      // When: the drop event reports the top half of Alpha.
+      dispatchDrag(headerButton('Alpha'), 'drop', dataTransfer, TOP_HALF);
+
+      // Then: the move follows the drop point.
+      expect(window.api.workspace.move).toHaveBeenCalledExactlyOnceWith({
+        workspaceId: gamma.id,
+        targetWorkspaceId: alpha.id,
+        edge: 'before',
+      });
+    });
+
+    it('ignores portal events and drags that are not workspace drags', () => {
+      // Given: a workspace drag is in flight and the workspace menu is open in a portal.
+      const { container } = render(<WorkspacesView />);
+      fireEvent.contextMenu(headerButton('Beta'));
+      const menuItem = screen.getByRole('menuitem', { name: 'Delete Workspace…' });
+      expect(container.contains(menuItem)).toBe(false);
+      const dataTransfer = startDrag('Alpha');
+
+      // When / Then: a dragover from the portal neither draws nor accepts a drop.
+      expect(dispatchDrag(menuItem, 'dragover', dataTransfer)).toBe(true);
+      expect(indicatorOf(container)).toBeNull();
+      dispatchDrag(menuItem, 'drop', dataTransfer);
+
+      // When / Then: an unrelated drag (e.g. text) over a header is ignored.
+      const text = createDataTransfer();
+      text.setData('text/plain', 'hello');
+      expect(dispatchDrag(headerButton('Gamma'), 'dragover', text)).toBe(true);
+      expect(indicatorOf(container)).toBeNull();
+      dispatchDrag(headerButton('Gamma'), 'drop', text);
+      expect(window.api.workspace.move).not.toHaveBeenCalled();
+    });
+
+    it('does not keep drag state across remounts', () => {
+      // Given: a drag started in one mounted view, which then unmounts.
+      const first = render(<WorkspacesView />);
+      const dataTransfer = startDrag('Alpha');
+      first.unmount();
+
+      // When: the view mounts again and receives the continuing drag events.
+      const { container } = render(<WorkspacesView />);
+      expect(dispatchDrag(headerButton('Gamma'), 'dragover', dataTransfer)).toBe(true);
+      dispatchDrag(headerButton('Gamma'), 'drop', dataTransfer);
+
+      // Then: nothing is drawn or moved.
+      expect(indicatorOf(container)).toBeNull();
+      expect(window.api.workspace.move).not.toHaveBeenCalled();
+    });
+
+    it('keeps tab and workspace drag indicators separate', () => {
+      // Given: the sidebar with projects.
+      const { container } = render(<WorkspacesView />);
+      const tabIndicators = (): number => container.querySelectorAll('.ring-1, .inset-x-6').length;
+
+      // When: a workspace drag hovers a header, a tab row, and a bottom drop zone.
+      const workspaceDrag = startDrag('Alpha');
+      dispatchDrag(headerButton('Gamma'), 'dragover', workspaceDrag);
+      dispatchDrag(
+        screen.getByRole('button', { name: 'gamma-tab (1 pane)' }),
+        'dragover',
+        workspaceDrag,
+      );
+      const bottomZone = container.querySelector('[data-workspace-bottom-drop-zone="gamma"]');
+      dispatchDrag(bottomZone as HTMLElement, 'dragover', workspaceDrag);
+      // Then: only the workspace line is drawn.
+      expect(tabIndicators()).toBe(0);
+      expect(indicatorOf(container)).toEqual({ workspaceId: gamma.id, edge: 'after' });
+      fireEvent.dragEnd(headerButton('Alpha'), { dataTransfer: workspaceDrag });
+
+      // When: a tab drag hovers another project's header.
+      const tabDrag = createDataTransfer();
+      fireEvent.dragStart(screen.getByRole('button', { name: 'zsh (1 pane)' }), {
+        dataTransfer: tabDrag,
+      });
+      dispatchDrag(headerButton('Gamma'), 'dragover', tabDrag, TOP_HALF);
+      // Then: no workspace line is drawn.
+      expect(indicatorOf(container)).toBeNull();
+      fireEvent.dragEnd(screen.getByRole('button', { name: 'zsh (1 pane)' }), {
+        dataTransfer: tabDrag,
+      });
+      expect(window.api.workspace.move).not.toHaveBeenCalled();
+    });
   });
 
   describe('Pane context menu (Create Tab from Pane)', () => {
