@@ -34,6 +34,11 @@ import {
   TAB_DND_MIME,
   type DropEdge,
 } from '../common/tabDnd';
+import {
+  useWorkspaceReorderDnd,
+  WORKSPACE_DROP_GROUP_ATTRIBUTE,
+  WORKSPACE_DROP_HEADER_ATTRIBUTE,
+} from './useWorkspaceReorderDnd';
 
 function formatPaneCount(count: number): string {
   return `${count} ${count === 1 ? 'pane' : 'panes'}`;
@@ -279,6 +284,14 @@ export function WorkspacesView(): React.JSX.Element {
   const [tabRenameDraft, setTabRenameDraft] = useState('');
   const tabRenameInputRef = useRef<HTMLInputElement | null>(null);
   const tabRenameCancelledRef = useRef(false);
+
+  // Project reordering by drag has its own source and indicator, separate from tab `dropTarget`.
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const workspaceReorder = useWorkspaceReorderDnd({
+    rootRef,
+    sidebarWorkspaces: openWorkspaces,
+    editingWorkspaceId,
+  });
 
   // Keep tree disclosure state local to the sidebar so it never becomes persisted workspace data.
   const [collapsedWorkspaceIds, setCollapsedWorkspaceIds] = useState<Set<string>>(() => new Set());
@@ -889,7 +902,16 @@ export function WorkspacesView(): React.JSX.Element {
       : [];
 
   return (
-    <div className="mb-4" onDragOver={handleSidebarDragOver}>
+    <div
+      ref={rootRef}
+      className="mb-4"
+      onDragLeave={workspaceReorder.handleRootDragLeave}
+      onDragOver={(event) => {
+        handleSidebarDragOver(event);
+        workspaceReorder.handleRootDragOver(event);
+      }}
+      onDrop={workspaceReorder.handleRootDrop}
+    >
       <div className="mb-1 flex items-center justify-between px-2 text-[10px] font-bold uppercase tracking-wider text-subtle">
         <span>Workspaces</span>
         <button
@@ -908,275 +930,309 @@ export function WorkspacesView(): React.JSX.Element {
           const isActive = workspace.id === activeWorkspaceId;
           const isEditing = workspace.id === editingWorkspaceId;
           const isExpanded = !collapsedWorkspaceIds.has(workspace.id);
+          const reorderIndicatorEdge =
+            workspaceReorder.indicator?.workspaceId === workspace.id
+              ? workspaceReorder.indicator.edge
+              : null;
 
           return (
-            <div key={workspace.id} className="space-y-0.5">
-              <div
-                className={`group flex w-full items-center gap-1 rounded-md ${
-                  dropTarget?.kind === 'workspace' && dropTarget.workspaceId === workspace.id
-                    ? 'ring-1 ring-brand'
-                    : ''
-                }`}
-                onContextMenu={(event) => {
-                  event.preventDefault();
-                  // Inline rename intentionally offers neither workspace actions nor an edit menu.
-                  if (isEditing) {
-                    return;
-                  }
-                  setTabMenu(null);
-                  setPaneMenu(null);
-                  setWorkspaceMenu({
-                    workspaceId: workspace.id,
-                    x: event.clientX,
-                    y: event.clientY,
-                  });
-                }}
-                onDragOver={(event) => {
-                  handleWorkspaceDragOver(event, workspace.id);
-                }}
-                onDragLeave={clearDropTargetWhenLeaving}
-                onDrop={(event) => {
-                  handleWorkspaceDrop(event, workspace.id);
-                }}
-              >
-                {isEditing ? (
-                  <input
-                    ref={renameInputRef}
-                    aria-label={`Rename ${workspace.name}`}
-                    className="mx-2 min-w-0 flex-1 rounded border border-brand/60 bg-panel px-1.5 py-0.5 text-xs text-foreground outline-none"
-                    value={renameDraft}
-                    onBlur={commitRenaming}
-                    onChange={(event) => {
-                      setRenameDraft(event.target.value);
+            <div
+              key={workspace.id}
+              className="relative"
+              {...{ [WORKSPACE_DROP_GROUP_ATTRIBUTE]: workspace.id }}
+            >
+              {/*
+                Spans the whole group (header plus expanded rows) and sits in the gap between groups,
+                so the line marks where the project lands without shifting layout or hit areas. It
+                stays outside the `space-y-0.5` wrapper below because that rule would also give this
+                span a margin, which cancels its negative offset.
+              */}
+              {reorderIndicatorEdge && (
+                <span
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute inset-x-0 z-10 h-0.5 bg-brand ${
+                    reorderIndicatorEdge === 'before' ? '-top-0.5' : '-bottom-0.5'
+                  }`}
+                  data-workspace-drop-indicator={reorderIndicatorEdge}
+                />
+              )}
+              <div className="space-y-0.5">
+                <div
+                  {...{ [WORKSPACE_DROP_HEADER_ATTRIBUTE]: '' }}
+                  className={`group flex w-full items-center gap-1 rounded-md ${
+                    dropTarget?.kind === 'workspace' && dropTarget.workspaceId === workspace.id
+                      ? 'ring-1 ring-brand'
+                      : ''
+                  }`}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    // Inline rename intentionally offers neither workspace actions nor an edit menu.
+                    if (isEditing) {
+                      return;
+                    }
+                    setTabMenu(null);
+                    setPaneMenu(null);
+                    setWorkspaceMenu({
+                      workspaceId: workspace.id,
+                      x: event.clientX,
+                      y: event.clientY,
+                    });
+                  }}
+                  onDragOver={(event) => {
+                    handleWorkspaceDragOver(event, workspace.id);
+                  }}
+                  onDragLeave={clearDropTargetWhenLeaving}
+                  onDrop={(event) => {
+                    handleWorkspaceDrop(event, workspace.id);
+                  }}
+                >
+                  {isEditing ? (
+                    <input
+                      ref={renameInputRef}
+                      aria-label={`Rename ${workspace.name}`}
+                      className="mx-2 min-w-0 flex-1 rounded border border-brand/60 bg-panel px-1.5 py-0.5 text-xs text-foreground outline-none"
+                      value={renameDraft}
+                      onBlur={commitRenaming}
+                      onChange={(event) => {
+                        setRenameDraft(event.target.value);
+                      }}
+                      onKeyDown={handleRenameKeyDown}
+                    />
+                  ) : (
+                    <>
+                      <button
+                        aria-expanded={isExpanded}
+                        aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${workspaceLabel}`}
+                        className="flex size-5 shrink-0 items-center justify-center rounded text-subtle hover:bg-raised hover:text-foreground"
+                        type="button"
+                        onClick={() => {
+                          toggleWorkspaceCollapsed(workspace.id);
+                        }}
+                      >
+                        <ChevronRight
+                          size={14}
+                          className={`transition-transform ${isExpanded ? 'rotate-90' : ''}`}
+                        />
+                      </button>
+                      <button
+                        aria-current={isActive ? 'page' : undefined}
+                        className={`flex min-w-0 flex-1 items-center gap-1 rounded-md py-1 pl-1 pr-2 text-left text-sm ${
+                          isActive ? 'bg-raised text-foreground' : 'text-muted hover:bg-raised/50'
+                        }`}
+                        type="button"
+                        // Home stays pinned first, so only projects can be dragged.
+                        draggable={workspace.kind === 'project'}
+                        onClick={() => {
+                          setActiveWorkspace(workspace.id);
+                          showWorkspaceView();
+                        }}
+                        onDragEnd={workspaceReorder.handleDragEnd}
+                        onDragStart={(event) => {
+                          if (workspace.kind === 'project') {
+                            workspaceReorder.handleDragStart(event, workspace.id);
+                          }
+                        }}
+                        onDoubleClick={() => {
+                          startRenaming(workspace.id, workspace.name);
+                        }}
+                      >
+                        <Folder size={14} className={isActive ? 'text-brand' : 'text-subtle'} />
+                        <span className="truncate" title={workspaceLabel}>
+                          {workspaceLabel}
+                        </span>
+                      </button>
+                    </>
+                  )}
+                  <button
+                    aria-label={`New tab in ${workspaceLabel}`}
+                    className="invisible flex size-5 shrink-0 items-center justify-center rounded text-subtle hover:bg-raised hover:text-foreground disabled:cursor-default disabled:opacity-40 group-hover:visible"
+                    disabled={isEditing}
+                    title="New tab"
+                    type="button"
+                    onClick={() => {
+                      handleCreateWorkspaceTab(workspace.id);
                     }}
-                    onKeyDown={handleRenameKeyDown}
-                  />
-                ) : (
-                  <>
-                    <button
-                      aria-expanded={isExpanded}
-                      aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${workspaceLabel}`}
-                      className="flex size-5 shrink-0 items-center justify-center rounded text-subtle hover:bg-raised hover:text-foreground"
-                      type="button"
-                      onClick={() => {
-                        toggleWorkspaceCollapsed(workspace.id);
-                      }}
-                    >
-                      <ChevronRight
-                        size={14}
-                        className={`transition-transform ${isExpanded ? 'rotate-90' : ''}`}
-                      />
-                    </button>
-                    <button
-                      aria-current={isActive ? 'page' : undefined}
-                      className={`flex min-w-0 flex-1 items-center gap-1 rounded-md py-1 pl-1 pr-2 text-left text-sm ${
-                        isActive ? 'bg-raised text-foreground' : 'text-muted hover:bg-raised/50'
-                      }`}
-                      type="button"
-                      onClick={() => {
-                        setActiveWorkspace(workspace.id);
-                        showWorkspaceView();
-                      }}
-                      onDoubleClick={() => {
-                        startRenaming(workspace.id, workspace.name);
-                      }}
-                    >
-                      <Folder size={14} className={isActive ? 'text-brand' : 'text-subtle'} />
-                      <span className="truncate" title={workspaceLabel}>
-                        {workspaceLabel}
-                      </span>
-                    </button>
-                  </>
-                )}
-                <button
-                  aria-label={`New tab in ${workspaceLabel}`}
-                  className="invisible flex size-5 shrink-0 items-center justify-center rounded text-subtle hover:bg-raised hover:text-foreground disabled:cursor-default disabled:opacity-40 group-hover:visible"
-                  disabled={isEditing}
-                  title="New tab"
-                  type="button"
-                  onClick={() => {
-                    handleCreateWorkspaceTab(workspace.id);
-                  }}
-                >
-                  <Plus size={12} />
-                </button>
-                <button
-                  aria-label={`Close ${workspaceLabel}`}
-                  className="invisible flex size-5 shrink-0 items-center justify-center rounded text-subtle hover:bg-raised hover:text-danger disabled:cursor-default disabled:opacity-40 group-hover:visible"
-                  disabled={!canCloseWorkspace(workspace) || isEditing}
-                  title={
-                    canCloseWorkspace(workspace)
-                      ? `Close ${workspaceLabel}`
-                      : 'The home workspace cannot be closed'
-                  }
-                  type="button"
-                  onClick={() => {
-                    void requestWorkspaceClose(workspace.id);
-                  }}
-                >
-                  <X size={12} />
-                </button>
-              </div>
-              {isExpanded && (
-                <div className="space-y-0.5">
-                  {workspace.tabs.map((tab) => {
-                    const paneCount = countPaneLeaves(tab.layout);
-                    const isActiveTab = isActive && tab.id === workspace.activeTabId;
-                    const isEditingTab =
-                      editingTab?.workspaceId === workspace.id && editingTab.tabId === tab.id;
-                    const label = `${tab.name} (${formatPaneCount(paneCount)})`;
-                    const paneOrder = flattenLayout(tab.layout).panes;
+                  >
+                    <Plus size={12} />
+                  </button>
+                  <button
+                    aria-label={`Close ${workspaceLabel}`}
+                    className="invisible flex size-5 shrink-0 items-center justify-center rounded text-subtle hover:bg-raised hover:text-danger disabled:cursor-default disabled:opacity-40 group-hover:visible"
+                    disabled={!canCloseWorkspace(workspace) || isEditing}
+                    title={
+                      canCloseWorkspace(workspace)
+                        ? `Close ${workspaceLabel}`
+                        : 'The home workspace cannot be closed'
+                    }
+                    type="button"
+                    onClick={() => {
+                      void requestWorkspaceClose(workspace.id);
+                    }}
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+                {isExpanded && (
+                  <div className="space-y-0.5">
+                    {workspace.tabs.map((tab) => {
+                      const paneCount = countPaneLeaves(tab.layout);
+                      const isActiveTab = isActive && tab.id === workspace.activeTabId;
+                      const isEditingTab =
+                        editingTab?.workspaceId === workspace.id && editingTab.tabId === tab.id;
+                      const label = `${tab.name} (${formatPaneCount(paneCount)})`;
+                      const paneOrder = flattenLayout(tab.layout).panes;
 
-                    return (
-                      <div key={tab.id} className="relative space-y-0.5">
-                        {/*
+                      return (
+                        <div key={tab.id} className="relative space-y-0.5">
+                          {/*
                           Anchored to the whole tab+panes group (not just the tab row) so the
                           indicator always sits where the tab would actually land in the list:
                           above this group for 'before', below this group's panes for 'after'.
                           Both the tab row's own after-half and the pane area below resolve to
                           'after', so they intentionally share this same bottom position.
                         */}
-                        {dropTarget?.kind === 'tab' &&
-                          dropTarget.workspaceId === workspace.id &&
-                          dropTarget.tabId === tab.id && (
-                            <span
-                              aria-hidden="true"
-                              className={`pointer-events-none absolute inset-x-6 z-10 h-0.5 bg-brand ${
-                                dropTarget.edge === 'before' ? 'top-0' : 'bottom-0'
-                              }`}
-                            />
-                          )}
-                        <div
-                          className="pl-6"
-                          onDragOver={(event) => {
-                            handleTabRowDragOver(event, workspace.id, tab.id);
-                          }}
-                          onDragLeave={clearDropTargetWhenLeaving}
-                          onDrop={(event) => {
-                            handleTabRowDrop(event, workspace.id, tab.id);
-                          }}
-                        >
-                          <div className="group flex w-full items-center gap-1">
-                            {isEditingTab ? (
-                              <input
-                                ref={tabRenameInputRef}
-                                aria-label={`Rename ${tab.name}`}
-                                className="mx-2 min-w-0 flex-1 rounded border border-brand/60 bg-panel px-1.5 py-0.5 text-xs text-foreground outline-none"
-                                value={tabRenameDraft}
-                                onBlur={commitRenamingTab}
-                                onChange={(event) => {
-                                  setTabRenameDraft(event.target.value);
-                                }}
-                                onKeyDown={handleTabRenameKeyDown}
-                              />
-                            ) : (
-                              <button
-                                aria-current={isActiveTab ? 'page' : undefined}
-                                className={`flex min-w-0 flex-1 items-center gap-1 rounded-md py-1 pl-3 pr-2 text-left text-sm ${
-                                  isActiveTab
-                                    ? 'bg-tab-active text-foreground'
-                                    : 'text-muted hover:bg-raised/50'
+                          {dropTarget?.kind === 'tab' &&
+                            dropTarget.workspaceId === workspace.id &&
+                            dropTarget.tabId === tab.id && (
+                              <span
+                                aria-hidden="true"
+                                className={`pointer-events-none absolute inset-x-6 z-10 h-0.5 bg-brand ${
+                                  dropTarget.edge === 'before' ? 'top-0' : 'bottom-0'
                                 }`}
-                                type="button"
-                                draggable
-                                onClick={() => {
-                                  selectWorkspaceTab(workspace.id, tab.id);
-                                  showWorkspaceView();
-                                }}
-                                onContextMenu={(event) => {
-                                  openTabMenu(event, workspace.id, tab.id);
-                                }}
-                                onDoubleClick={() => {
-                                  startRenamingTab(workspace.id, tab.id, tab.name);
-                                }}
-                                onDragStart={(event) => {
-                                  handleTabDragStart(event, workspace.id, tab.id);
-                                }}
-                                onDragEnd={handleTabDragEnd}
-                              >
-                                <Hash
-                                  size={14}
-                                  className={isActiveTab ? 'text-brand' : 'text-subtle'}
-                                />
-                                <span className="truncate">{label}</span>
-                              </button>
+                              />
                             )}
-                            <button
-                              aria-label={`Close ${tab.name}`}
-                              className="invisible flex size-5 shrink-0 items-center justify-center rounded text-subtle hover:bg-raised hover:text-danger disabled:cursor-default disabled:opacity-40 group-hover:visible"
-                              // The requester and store primitive both enforce the "at least one
-                              // tab" invariant; this guard keeps the disabled state visible in UI.
-                              disabled={workspace.tabs.length <= 1 || isEditingTab}
-                              title={
-                                workspace.tabs.length > 1
-                                  ? `Close ${tab.name}`
-                                  : 'At least one tab is required'
+                          <div
+                            className="pl-6"
+                            onDragOver={(event) => {
+                              handleTabRowDragOver(event, workspace.id, tab.id);
+                            }}
+                            onDragLeave={clearDropTargetWhenLeaving}
+                            onDrop={(event) => {
+                              handleTabRowDrop(event, workspace.id, tab.id);
+                            }}
+                          >
+                            <div className="group flex w-full items-center gap-1">
+                              {isEditingTab ? (
+                                <input
+                                  ref={tabRenameInputRef}
+                                  aria-label={`Rename ${tab.name}`}
+                                  className="mx-2 min-w-0 flex-1 rounded border border-brand/60 bg-panel px-1.5 py-0.5 text-xs text-foreground outline-none"
+                                  value={tabRenameDraft}
+                                  onBlur={commitRenamingTab}
+                                  onChange={(event) => {
+                                    setTabRenameDraft(event.target.value);
+                                  }}
+                                  onKeyDown={handleTabRenameKeyDown}
+                                />
+                              ) : (
+                                <button
+                                  aria-current={isActiveTab ? 'page' : undefined}
+                                  className={`flex min-w-0 flex-1 items-center gap-1 rounded-md py-1 pl-3 pr-2 text-left text-sm ${
+                                    isActiveTab
+                                      ? 'bg-tab-active text-foreground'
+                                      : 'text-muted hover:bg-raised/50'
+                                  }`}
+                                  type="button"
+                                  draggable
+                                  onClick={() => {
+                                    selectWorkspaceTab(workspace.id, tab.id);
+                                    showWorkspaceView();
+                                  }}
+                                  onContextMenu={(event) => {
+                                    openTabMenu(event, workspace.id, tab.id);
+                                  }}
+                                  onDoubleClick={() => {
+                                    startRenamingTab(workspace.id, tab.id, tab.name);
+                                  }}
+                                  onDragStart={(event) => {
+                                    handleTabDragStart(event, workspace.id, tab.id);
+                                  }}
+                                  onDragEnd={handleTabDragEnd}
+                                >
+                                  <Hash
+                                    size={14}
+                                    className={isActiveTab ? 'text-brand' : 'text-subtle'}
+                                  />
+                                  <span className="truncate">{label}</span>
+                                </button>
+                              )}
+                              <button
+                                aria-label={`Close ${tab.name}`}
+                                className="invisible flex size-5 shrink-0 items-center justify-center rounded text-subtle hover:bg-raised hover:text-danger disabled:cursor-default disabled:opacity-40 group-hover:visible"
+                                // The requester and store primitive both enforce the "at least one
+                                // tab" invariant; this guard keeps the disabled state visible in UI.
+                                disabled={workspace.tabs.length <= 1 || isEditingTab}
+                                title={
+                                  workspace.tabs.length > 1
+                                    ? `Close ${tab.name}`
+                                    : 'At least one tab is required'
+                                }
+                                type="button"
+                                onClick={() => {
+                                  void requestTabClose(workspace.id, tab.id);
+                                }}
+                              >
+                                <X size={12} />
+                              </button>
+                            </div>
+                          </div>
+                          <div
+                            className="space-y-0.5"
+                            onDragOver={(event) => {
+                              handleTabAfterDragOver(event, workspace.id, tab.id);
+                            }}
+                            onDragLeave={clearDropTargetWhenLeaving}
+                            onDrop={(event) => {
+                              handleTabAfterDrop(event, workspace.id, tab.id);
+                            }}
+                          >
+                            {paneOrder.map(({ paneId }, paneIndex) => {
+                              const pane = workspace.panes.find(
+                                (currentPane) => currentPane.id === paneId,
+                              );
+                              if (!pane) {
+                                return null;
                               }
-                              type="button"
-                              onClick={() => {
-                                void requestTabClose(workspace.id, tab.id);
-                              }}
-                            >
-                              <X size={12} />
-                            </button>
+
+                              const info = pane.ptyId ? paneInfosByPtyId[pane.ptyId] : undefined;
+                              const isActivePane = isActiveTab && pane.id === tab.activePaneId;
+                              return (
+                                <PaneSummary
+                                  key={pane.id}
+                                  info={info}
+                                  isActivePane={isActivePane}
+                                  isActiveTab={isActiveTab}
+                                  pane={pane}
+                                  paneIndex={paneIndex}
+                                  onClick={() => {
+                                    selectWorkspacePane(workspace.id, tab.id, pane.id);
+                                    showWorkspaceView();
+                                  }}
+                                  onContextMenu={(event) => {
+                                    openPaneMenu(event, workspace.id, tab.id, pane.id);
+                                  }}
+                                />
+                              );
+                            })}
                           </div>
                         </div>
-                        <div
-                          className="space-y-0.5"
-                          onDragOver={(event) => {
-                            handleTabAfterDragOver(event, workspace.id, tab.id);
-                          }}
-                          onDragLeave={clearDropTargetWhenLeaving}
-                          onDrop={(event) => {
-                            handleTabAfterDrop(event, workspace.id, tab.id);
-                          }}
-                        >
-                          {paneOrder.map(({ paneId }, paneIndex) => {
-                            const pane = workspace.panes.find(
-                              (currentPane) => currentPane.id === paneId,
-                            );
-                            if (!pane) {
-                              return null;
-                            }
-
-                            const info = pane.ptyId ? paneInfosByPtyId[pane.ptyId] : undefined;
-                            const isActivePane = isActiveTab && pane.id === tab.activePaneId;
-                            return (
-                              <PaneSummary
-                                key={pane.id}
-                                info={info}
-                                isActivePane={isActivePane}
-                                isActiveTab={isActiveTab}
-                                pane={pane}
-                                paneIndex={paneIndex}
-                                onClick={() => {
-                                  selectWorkspacePane(workspace.id, tab.id, pane.id);
-                                  showWorkspaceView();
-                                }}
-                                onContextMenu={(event) => {
-                                  openPaneMenu(event, workspace.id, tab.id, pane.id);
-                                }}
-                              />
-                            );
-                          })}
-                        </div>
-                      </div>
-                    );
-                  })}
-                  <div
-                    aria-hidden="true"
-                    className="h-2"
-                    data-workspace-bottom-drop-zone={workspace.id}
-                    onDragOver={(event) => {
-                      handleWorkspaceBottomDragOver(event, workspace.id);
-                    }}
-                    onDragLeave={clearDropTargetWhenLeaving}
-                    onDrop={(event) => {
-                      handleWorkspaceBottomDrop(event, workspace.id);
-                    }}
-                  />
-                </div>
-              )}
+                      );
+                    })}
+                    <div
+                      aria-hidden="true"
+                      className="h-2"
+                      data-workspace-bottom-drop-zone={workspace.id}
+                      onDragOver={(event) => {
+                        handleWorkspaceBottomDragOver(event, workspace.id);
+                      }}
+                      onDragLeave={clearDropTargetWhenLeaving}
+                      onDrop={(event) => {
+                        handleWorkspaceBottomDrop(event, workspace.id);
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
             </div>
           );
         })}
