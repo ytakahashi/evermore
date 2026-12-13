@@ -3,13 +3,16 @@ import { Search, X } from 'lucide-react';
 import {
   createLaunchTargets,
   filterLaunchPresets,
-  getLaunchTargetKey,
   getPresetsForTarget,
   pickDefaultPreset,
-  type LaunchCandidate,
 } from '../../agents/launchCandidates';
 import type { AgentPreset } from '../../../../shared/types';
 import { filterProjectCandidates } from '../../projects/projectCandidates';
+import {
+  getCandidateStatusLabel,
+  getWorkspaceTargetKey,
+  type WorkspaceCandidate,
+} from '../../projects/workspaceCandidates';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { useUiStore } from '../../stores/uiStore';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
@@ -41,7 +44,7 @@ function LaunchPicker(): React.JSX.Element {
     const workspace = workspaces.find((entry) =>
       entry.panes.some((pane) => pane.id === cursorPaneId),
     );
-    return workspace ? getLaunchTargetKey(workspace) : null;
+    return workspace ? getWorkspaceTargetKey(workspace) : null;
   });
   const [projectKey, setProjectKey] = useState(chosenKey);
   const [presetQuery, setPresetQuery] = useState('');
@@ -85,7 +88,7 @@ function LaunchPicker(): React.JSX.Element {
       ?.scrollIntoView?.({ block: 'nearest' });
   }, [dialogRef, selectedIndex, chosen?.key, projectQuery, presetQuery]);
 
-  const chooseProject = (candidate: LaunchCandidate): void => {
+  const chooseProject = (candidate: WorkspaceCandidate): void => {
     if (!ready || busy) return;
     setProjectKey(candidate.key);
     setChosenKey(candidate.key);
@@ -295,7 +298,9 @@ function LaunchPicker(): React.JSX.Element {
                       </span>
                     </span>
                     {candidate.status && (
-                      <span className="text-xs text-muted">{candidate.status}</span>
+                      <span className="shrink-0 text-xs text-muted">
+                        {getCandidateStatusLabel(candidate)}
+                      </span>
                     )}
                   </button>
                 )))}

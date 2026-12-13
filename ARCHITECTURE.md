@@ -273,6 +273,10 @@ The renderer is a single React 19 app rendered into `#root` by `main.tsx` with `
   search, tab move destinations) list open workspaces only, and `workspaceStore` refuses to
   activate, select into, or move tabs into a closed one. Activating it would show an empty terminal
   area, and moving a tab into it would unmount the tab's terminals and dispose their live PTYs.
+- **Open Project and Launch Agent list home last.** Both build their destinations with
+  `projects/workspaceCandidates.ts`, which keeps home distinct from a project rooted at `~` and
+  searchable as "home" after a rename. Choosing home in Open Project only activates it, after the
+  selection is persisted, so a failure keeps the picker open for a retry.
 - **Workspace close preserves durable structure and retires runtime state.** User requests go
   through `workspace-close/workspaceClose.ts`, which shares `terminal-close/closePolicy.ts` and the
   existing `app.tabCloseConfirm` setting with tab close. A workspace gets one native confirmation

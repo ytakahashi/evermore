@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { cloneDefaultSettings } from '../../../../shared/settings-defaults';
 import type { Workspace } from '../../../../shared/types';
-import type { LaunchTarget } from '../../agents/launchTarget';
+import type { WorkspaceTarget } from '../../projects/workspaceCandidates';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { useUiStore } from '../../stores/uiStore';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
@@ -157,7 +157,7 @@ describe('LaunchAgentPalette', () => {
   const cursorWorkspaceCases: Array<{
     workspaces: Workspace[];
     activeWorkspaceId: string;
-    expectedTarget: LaunchTarget;
+    expectedTarget: WorkspaceTarget;
   }> = [
     {
       workspaces: [

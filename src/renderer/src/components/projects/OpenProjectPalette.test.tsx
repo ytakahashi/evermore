@@ -127,11 +127,78 @@ describe('OpenProjectPalette', () => {
     expect(useUiStore.getState().projectPaletteOpen).toBe(false);
   });
 
-  it('routes an empty candidate list to Projects settings', () => {
+  it('activates home without opening a project, even when home is renamed', async () => {
+    // Given: a project is active, and another project is rooted at the home directory.
+    const homeProject = workspace({ id: 'tilde', name: 'tilde', rootPath: home.rootPath });
+    useWorkspaceStore.setState({
+      workspaces: [home, api, homeProject],
+      activeWorkspaceId: api.id,
+    });
+    renderPalette();
+    const terminalFocusRequest = useUiStore.getState().terminalFocusRequest;
+    expect(screen.getAllByRole('option').at(-1)).toHaveTextContent('Default');
+
+    // When: "home" is searched although the saved name is "Default", and Enter is pressed.
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'home' } });
+    expect(screen.getAllByRole('option')).toHaveLength(1);
+    await act(async () => {
+      fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
+    });
+
+    // Then: home itself becomes active and the terminal receives focus.
+    expect(setActiveWorkspaceId).toHaveBeenCalledWith(home.id);
+    expect(useWorkspaceStore.getState().activeWorkspaceId).toBe(home.id);
+    expect(useUiStore.getState().projectPaletteOpen).toBe(false);
+    expect(useUiStore.getState().terminalFocusRequest).toBe(terminalFocusRequest + 1);
+  });
+
+  it('keeps the palette open when persisting the home selection fails, and allows a retry', async () => {
+    // Given: a project is active and persisting the next selection fails once.
+    useWorkspaceStore.setState({ activeWorkspaceId: api.id });
+    setActiveWorkspaceId.mockRejectedValueOnce(new Error('Store unavailable'));
+    renderPalette();
+
+    // When: home is chosen.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('option', { name: /Default/ }));
+    });
+
+    // Then: the error is shown and the active workspace is unchanged.
+    expect(screen.getByRole('alert')).toHaveTextContent('Store unavailable');
+    expect(useUiStore.getState().projectPaletteOpen).toBe(true);
+    expect(useWorkspaceStore.getState().activeWorkspaceId).toBe(api.id);
+
+    // When: home is chosen again.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('option', { name: /Default/ }));
+    });
+
+    // Then: home becomes active and the palette closes.
+    expect(useWorkspaceStore.getState().activeWorkspaceId).toBe(home.id);
+    expect(useUiStore.getState().projectPaletteOpen).toBe(false);
+  });
+
+  it('distinguishes home from a project with the same name, path, and status', () => {
+    // Given: a project mirrors home while another workspace is active.
+    const twin = workspace({ id: 'twin', name: home.name, rootPath: home.rootPath });
+    useWorkspaceStore.setState({ workspaces: [home, twin, api], activeWorkspaceId: api.id });
+
+    // When: the palette opens.
+    renderPalette();
+
+    // Then: only home's row carries the home marker.
+    const rows = screen.getAllByRole('option', { name: /Default/ });
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).not.toHaveTextContent('Home workspace');
+    expect(rows[1]).toHaveTextContent('Home workspace · Open');
+  });
+
+  it('routes an empty project list to Projects settings', () => {
     // Given: no registered directories and no project workspaces.
     useWorkspaceStore.setState({ workspaces: [home] });
     const origin = renderPalette();
     const restore = vi.spyOn(origin, 'focus');
+    expect(screen.getByRole('option', { name: /Default/ })).toBeInTheDocument();
     expect(screen.getByText('No projects registered yet')).toBeInTheDocument();
 
     // When: the empty-state link is used.

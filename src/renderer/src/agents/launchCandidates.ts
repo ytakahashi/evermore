@@ -1,51 +1,31 @@
 import { normalizeAbsolutePath } from '../../../shared/absolute-path';
 import type { AgentPreset, Workspace } from '../../../shared/types';
-import type { LaunchTarget } from './launchTarget';
-import { createProjectCandidates, type ProjectCandidate } from '../projects/projectCandidates';
+import {
+  createWorkspaceCandidates,
+  getWorkspaceTargetKey,
+  type WorkspaceCandidate,
+  type WorkspaceTarget,
+} from '../projects/workspaceCandidates';
 
-export interface LaunchCandidate extends ProjectCandidate {
-  key: string;
-  target: LaunchTarget;
-}
-
-/** Identifies a launch destination by kind and normalized project path. */
-export function getLaunchTargetKey(target: LaunchTarget): string {
-  return target.kind === 'home' ? 'home' : `project:${normalizeAbsolutePath(target.rootPath)}`;
-}
-
-/** Combines project candidates with home last, selecting the active workspace by kind and path. */
+/** Builds launch destinations, selecting the active workspace by kind and path. */
 export function createLaunchTargets(
   directories: string[],
   workspaces: Workspace[],
   activeWorkspaceId: string | null,
-): { candidates: LaunchCandidate[]; defaultKey: string | null } {
-  const candidates: LaunchCandidate[] = createProjectCandidates(
-    directories,
-    workspaces,
-    activeWorkspaceId,
-  ).map((candidate) => ({
-    ...candidate,
-    key: getLaunchTargetKey({ kind: 'project', rootPath: candidate.rootPath }),
-    target: { kind: 'project', rootPath: candidate.rootPath },
-  }));
-  const home = workspaces.find((workspace) => workspace.kind === 'home');
-  if (home)
-    candidates.push({
-      key: getLaunchTargetKey({ kind: 'home' }),
-      target: { kind: 'home' },
-      name: home.name,
-      rootPath: home.rootPath,
-      status: home.id === activeWorkspaceId ? 'Active' : 'Open',
-    });
+): { candidates: WorkspaceCandidate[]; defaultKey: string | null } {
+  const candidates = createWorkspaceCandidates(directories, workspaces, activeWorkspaceId);
   const active = workspaces.find(
     (workspace) => workspace.id === activeWorkspaceId && workspace.isOpen,
   );
-  const defaultKey = active ? getLaunchTargetKey(active) : (candidates[0]?.key ?? null);
+  const defaultKey = active ? getWorkspaceTargetKey(active) : (candidates[0]?.key ?? null);
   return { candidates, defaultKey };
 }
 
 /** Returns project-specific commands first, then shared commands, preserving each group's order. */
-export function getPresetsForTarget(presets: AgentPreset[], target: LaunchTarget): AgentPreset[] {
+export function getPresetsForTarget(
+  presets: AgentPreset[],
+  target: WorkspaceTarget,
+): AgentPreset[] {
   const shared = presets.filter((preset) => preset.rootPath === undefined);
   return target.kind === 'home'
     ? shared

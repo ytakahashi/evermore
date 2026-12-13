@@ -97,6 +97,18 @@ describe('project candidates', () => {
     expect(filterProjectCandidates(entries, 'ghq/ever')).toEqual(entries);
   });
 
+  it('ranks search aliases like names', () => {
+    // Given: an aliased candidate listed after one that only partially matches the alias.
+    const entries = [
+      { name: 'homepage', rootPath: '/work/homepage', status: null },
+      { name: 'Default', searchAliases: ['home'], rootPath: '/Users/tester', status: null },
+    ];
+
+    // When / Then: an exact alias match ranks first, and the name still matches.
+    expect(filterProjectCandidates(entries, 'home')).toEqual([entries[1], entries[0]]);
+    expect(filterProjectCandidates(entries, 'default')).toEqual([entries[1]]);
+  });
+
   it('retains original order when scores tie', () => {
     // Given: matching names in registration order.
     const entries = createProjectCandidates(['/one/api', '/two/api'], [], null);

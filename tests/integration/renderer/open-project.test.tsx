@@ -388,8 +388,9 @@ describe('opening projects', () => {
     fireEvent.keyDown(input, { key: 'Tab' });
 
     // Then: all results are reachable and keyboard focus stays inside the picker.
-    expect(screen.getAllByRole('option')).toHaveLength(20);
-    expect(screen.getAllByRole('option')[19]).toHaveAttribute('aria-selected', 'true');
+    // The list holds the 20 registered projects followed by home.
+    expect(screen.getAllByRole('option')).toHaveLength(21);
+    expect(screen.getAllByRole('option')[20]).toHaveAttribute('aria-selected', 'true');
     expect(input).toHaveFocus();
   });
 });

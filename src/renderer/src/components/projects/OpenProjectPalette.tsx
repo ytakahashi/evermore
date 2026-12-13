@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Search } from 'lucide-react';
 import { usePickerSession } from '../common/usePickerSession';
-import { createProjectCandidates, filterProjectCandidates } from '../../projects/projectCandidates';
+import { filterProjectCandidates } from '../../projects/projectCandidates';
+import {
+  createWorkspaceCandidates,
+  getCandidateStatusLabel,
+  type WorkspaceTarget,
+} from '../../projects/workspaceCandidates';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { useUiStore } from '../../stores/uiStore';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
@@ -31,10 +36,15 @@ function ProjectPicker(): React.JSX.Element {
   });
   const entries = useMemo(
     () =>
-      createProjectCandidates(settings?.projects.directories ?? [], workspaces, activeWorkspaceId),
+      createWorkspaceCandidates(
+        settings?.projects.directories ?? [],
+        workspaces,
+        activeWorkspaceId,
+      ),
     [settings, workspaces, activeWorkspaceId],
   );
   const filtered = useMemo(() => filterProjectCandidates(entries, query), [entries, query]);
+  const hasProjects = entries.some((entry) => entry.target.kind === 'project');
   const index = Math.min(selectedIndex, Math.max(0, filtered.length - 1));
   const loading =
     settingsLoading ||
@@ -50,10 +60,16 @@ function ProjectPicker(): React.JSX.Element {
       ?.scrollIntoView?.({ block: 'nearest' });
   }, [dialogRef, index, filtered]);
 
-  const select = async (rootPath: string): Promise<void> => {
+  const select = async (target: WorkspaceTarget): Promise<void> => {
     if (!ready) return;
     await submit(
-      (signal) => useWorkspaceStore.getState().openProject(rootPath, signal),
+      (signal) => {
+        const store = useWorkspaceStore.getState();
+        // `openProject` with home's path would create a separate project rooted there.
+        return target.kind === 'home'
+          ? store.openHome(signal)
+          : store.openProject(target.rootPath, signal);
+      },
       () => {
         close(false);
         useUiStore.getState().focusWorkspace();
@@ -107,7 +123,7 @@ function ProjectPicker(): React.JSX.Element {
                   );
               } else if (event.key === 'Enter') {
                 event.preventDefault();
-                if (filtered[index]) void select(filtered[index].rootPath);
+                if (filtered[index]) void select(filtered[index].target);
               }
             }}
           />
@@ -145,7 +161,7 @@ function ProjectPicker(): React.JSX.Element {
                 type="button"
                 role="option"
                 id={`project-option-${position}`}
-                key={entry.rootPath}
+                key={entry.key}
                 tabIndex={-1}
                 aria-selected={position === index}
                 disabled={busy}
@@ -154,7 +170,7 @@ function ProjectPicker(): React.JSX.Element {
                   if (!busy) setSelectedIndex(position);
                 }}
                 onClick={() => {
-                  void select(entry.rootPath);
+                  void select(entry.target);
                 }}
               >
                 <span className="min-w-0">
@@ -163,14 +179,19 @@ function ProjectPicker(): React.JSX.Element {
                     {entry.rootPath}
                   </span>
                 </span>
-                {entry.status && <span className="text-xs text-muted">{entry.status}</span>}
+                {entry.status && (
+                  <span className="shrink-0 text-xs text-muted">
+                    {getCandidateStatusLabel(entry)}
+                  </span>
+                )}
               </button>
             ))}
         </div>
-        {ready && filtered.length === 0 && (
+        {/* Home is always listed, so the registration hint depends on projects, not on entries. */}
+        {ready && (!hasProjects || filtered.length === 0) && (
           <div className="p-4 text-center text-sm text-muted">
-            <p>{entries.length ? 'No projects match' : 'No projects registered yet'}</p>
-            {!entries.length && (
+            <p>{hasProjects ? 'No projects match' : 'No projects registered yet'}</p>
+            {!hasProjects && (
               <button
                 type="button"
                 className="mt-2 underline"
