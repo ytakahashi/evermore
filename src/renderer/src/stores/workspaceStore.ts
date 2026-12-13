@@ -19,7 +19,6 @@ import {
   MAX_WORKSPACE_PANES,
   MAX_WORKSPACE_NAME_LENGTH,
 } from '../../../shared/workspace-constants';
-import type { LaunchTarget } from '../agents/launchTarget';
 import { getAgentPresetFieldsError } from '../../../shared/agent-presets';
 import {
   canCloseWorkspace,
@@ -39,6 +38,7 @@ import {
 } from '../workspace/tab-operations';
 import { prepareTabTransfer, transferTab } from '../workspace/tab-transfer';
 import { findProjectWorkspace } from '../projects/projectCandidates';
+import type { WorkspaceTarget } from '../projects/workspaceCandidates';
 import { findOpenWorkspace, getOpenWorkspaces } from '../workspace/open-workspaces';
 
 const DEFAULT_SAVE_DEBOUNCE_MS = 300;
@@ -64,6 +64,8 @@ export interface WorkspaceStoreState {
   error: string | null;
   loadWorkspaces: () => Promise<void>;
   setActiveWorkspace: (id: string) => void;
+  /** Activates home once its selection is persisted, so callers can report and retry a failure. */
+  openHome: (signal?: AbortSignal) => Promise<Workspace>;
   /** Opens or creates a project, retaining successful durable writes if active-ID persistence fails. */
   openProject: (rootPath: string, signal?: AbortSignal) => Promise<Workspace>;
   /**
@@ -72,7 +74,7 @@ export interface WorkspaceStoreState {
    * Cancellation only precedes tab creation.
    */
   launchAgent: (
-    target: LaunchTarget,
+    target: WorkspaceTarget,
     preset: AgentPreset,
     signal?: AbortSignal,
   ) => Promise<{ workspaceId: string; tabId: string; paneId: string }>;
@@ -421,6 +423,26 @@ export function createWorkspaceStore(
       return opening;
     };
 
+    // Unlike `setActiveWorkspace`, commits the selection only after the active ID is persisted.
+    const activateAfterPersisting = async (
+      workspace: Workspace,
+      signal?: AbortSignal,
+    ): Promise<void> => {
+      // Cancellation cannot undo a durable create/reopen, but it must not move focus later.
+      if (signal?.aborted) return;
+      await getWorkspaceApi().setActiveWorkspaceId(workspace.id);
+      if (signal?.aborted) {
+        await getWorkspaceApi().setActiveWorkspaceId(get().activeWorkspaceId);
+        return;
+      }
+      if (!findOpenWorkspace(get().workspaces, workspace.id)) {
+        // A close during active-ID persistence wins over this older open request.
+        await getWorkspaceApi().setActiveWorkspaceId(get().activeWorkspaceId);
+        throw new Error('Project was closed or deleted while opening');
+      }
+      set({ activeWorkspaceId: workspace.id, error: null });
+    };
+
     // Shared cwd-update body for both pane-id and pty-id keyed actions. Keeping the early-return
     // and persistence call in one place is what guarantees that re-emits of the same cwd cannot
     // bump `workspace.updatedAt` regardless of which entry point the caller used.
@@ -485,22 +507,21 @@ export function createWorkspaceStore(
         set({ activeWorkspaceId: id });
         void getWorkspaceApi().setActiveWorkspaceId(id);
       },
+      openHome: async (signal?: AbortSignal): Promise<Workspace> => {
+        try {
+          const home = get().workspaces.find((workspace) => workspace.kind === 'home');
+          if (!home) throw new Error('Home workspace is unavailable');
+          await activateAfterPersisting(home, signal);
+          return home;
+        } catch (error: unknown) {
+          set({ error: getErrorMessage(error) });
+          throw error;
+        }
+      },
       openProject: async (rootPath: string, signal?: AbortSignal): Promise<Workspace> => {
         try {
           const workspace = await ensureProjectWorkspaceOpen(rootPath);
-          // Cancellation cannot undo a durable create/reopen, but it must not move focus later.
-          if (signal?.aborted) return workspace;
-          await getWorkspaceApi().setActiveWorkspaceId(workspace.id);
-          if (signal?.aborted) {
-            await getWorkspaceApi().setActiveWorkspaceId(get().activeWorkspaceId);
-            return workspace;
-          }
-          if (!findOpenWorkspace(get().workspaces, workspace.id)) {
-            // A close during active-ID persistence wins over this older open request.
-            await getWorkspaceApi().setActiveWorkspaceId(get().activeWorkspaceId);
-            throw new Error('Project was closed or deleted while opening');
-          }
-          set({ activeWorkspaceId: workspace.id, error: null });
+          await activateAfterPersisting(workspace, signal);
           return workspace;
         } catch (error: unknown) {
           set({ error: getErrorMessage(error) });

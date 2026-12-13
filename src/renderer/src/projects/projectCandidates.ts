@@ -5,6 +5,8 @@ import type { Workspace } from '../../../shared/types';
 export interface ProjectCandidate {
   rootPath: string;
   name: string;
+  /** Extra terms that match like the name, for candidates whose name does not identify them. */
+  searchAliases?: readonly string[];
   status: 'Active' | 'Open' | 'Closed' | null;
 }
 
@@ -82,6 +84,7 @@ function nameScore(name: string, query: string): number | null {
 
 /**
  * Ranks candidates stably: contiguous name matches, then fuzzy name matches, then path substrings.
+ * Search aliases rank the same as names.
  *
  * Paths only match contiguously. Absolute paths are long and share prefixes such as
  * `/Users/<name>/ghq/github.com`, so a subsequence match would accept nearly every candidate for
@@ -95,10 +98,14 @@ export function filterProjectCandidates<T extends ProjectCandidate>(
   if (!normalized) return entries;
   return entries
     .flatMap((entry, index) => {
-      const byName = nameScore(entry.name, normalized);
+      const byName = Math.min(
+        ...[entry.name, ...(entry.searchAliases ?? [])].map(
+          (name) => nameScore(name, normalized) ?? Infinity,
+        ),
+      );
       const byPath = contiguousScore(entry.rootPath.toLocaleLowerCase(), normalized);
       // Fuzzy name scores fall in [3, 4), so path scores are offset past them.
-      const score = Math.min(byName ?? Infinity, byPath === null ? Infinity : byPath + 4);
+      const score = Math.min(byName, byPath === null ? Infinity : byPath + 4);
       return Number.isFinite(score) ? [{ entry, index, score }] : [];
     })
     .sort((a, b) => a.score - b.score || a.index - b.index)
