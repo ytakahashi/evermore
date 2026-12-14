@@ -6,6 +6,9 @@ export type DropEdge = 'before' | 'after';
 /**
  * Moves a project next to another project in storage order, preserving all other relative order.
  * Returns null for refused moves or unchanged order; never mutates workspace contents or timestamps.
+ *
+ * Home is refused as source and anchor, but its stored index can still shift when a project crosses
+ * it. That is harmless because surfaces that pin home do so at display time.
  */
 export function moveWorkspace(
   workspaces: readonly Workspace[],

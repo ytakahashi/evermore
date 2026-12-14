@@ -17,6 +17,9 @@ export interface TabCloseRequesterDeps {
 
 /**
  * Creates the user-initiated tab-close coordinator with injectable stores and native dialog API.
+ *
+ * Automatic closes after a PTY exit call the store directly (see `closePaneOnExit`): the process has
+ * already stopped, so there is nothing left to confirm.
  */
 export function createTabCloseRequester(
   deps: TabCloseRequesterDeps,

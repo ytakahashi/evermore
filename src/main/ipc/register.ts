@@ -72,6 +72,8 @@ function isWindowAvailable(window: BrowserWindow | null): window is BrowserWindo
 export function registerIpcHandlers(options: RegisterIpcHandlersOptions): RegisteredIpcHandlers {
   const logger = options.logger ?? createSilentLogger();
   const settingsStore = options.settingsStore ?? new SettingsStore();
+  // Construct one of each for production. SSH reloads update the config cache shared with tunnel
+  // handlers and clear the resolver cache used to avoid repeated `ssh -G` calls.
   const sshConfigManager = new SshConfigManager();
   const sshHostResolver = new SshHostResolver();
   const shellIntegrationInjector =
