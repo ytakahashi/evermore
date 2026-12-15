@@ -49,6 +49,10 @@ export const IPC = {
   WINDOW_PICK_DIRECTORY: 'window:pick-directory',
   WINDOW_FULLSCREEN_CHANGED: 'window:fullscreen-changed', // main -> renderer
 
+  // Quit
+  QUIT_PREPARE_REQUESTED: 'quit:prepare-requested', // main -> renderer
+  QUIT_PREPARE_COMPLETED: 'quit:prepare-completed',
+
   // Shortcuts (main -> renderer: dispatched from the application menu)
   SHORTCUT_INVOKE: 'shortcut:invoke',
 } as const;

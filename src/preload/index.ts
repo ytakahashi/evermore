@@ -36,6 +36,7 @@ const tunnelStatusChangedSubscribers = new Map<
 >();
 const tunnelLogSubscribers = new Map<symbol, (alias: string, data: string) => void>();
 const windowFullScreenChangedSubscribers = new Map<symbol, (isFullScreen: boolean) => void>();
+const quitPrepareRequestedSubscribers = new Map<symbol, (payload: { requestId: string }) => void>();
 
 ipcRenderer.on(IPC.PTY_DATA, (_: unknown, payload: { id: string; data: string }) => {
   for (const cb of ptyDataSubscribers.values()) {
@@ -82,6 +83,12 @@ ipcRenderer.on(IPC.TUNNEL_LOG, (_: unknown, payload: { alias: string; data: stri
 ipcRenderer.on(IPC.WINDOW_FULLSCREEN_CHANGED, (_: unknown, isFullScreen: boolean) => {
   for (const cb of windowFullScreenChangedSubscribers.values()) {
     cb(isFullScreen);
+  }
+});
+
+ipcRenderer.on(IPC.QUIT_PREPARE_REQUESTED, (_: unknown, payload: { requestId: string }) => {
+  for (const cb of quitPrepareRequestedSubscribers.values()) {
+    cb({ requestId: payload.requestId });
   }
 });
 
@@ -185,6 +192,17 @@ const api = {
         windowFullScreenChangedSubscribers.delete(token);
       };
     },
+  },
+  quit: {
+    onPrepareRequested: (cb: (payload: { requestId: string }) => void): (() => void) => {
+      const token = Symbol();
+      quitPrepareRequestedSubscribers.set(token, cb);
+      return (): void => {
+        quitPrepareRequestedSubscribers.delete(token);
+      };
+    },
+    completePrepare: (payload: { requestId: string }): Promise<void> =>
+      ipcRenderer.invoke(IPC.QUIT_PREPARE_COMPLETED, payload),
   },
   shortcuts: {
     onInvoke: (cb: (actionId: KeyboardShortcutActionId) => void): (() => void) => {

@@ -18,12 +18,16 @@ import { PaneInfoTracker } from '../pane-info/pane-info-tracker';
 import { PtyManager } from '../pty/pty-manager';
 import { SettingsStore } from '../settings/settings-store';
 import { ShellIntegrationInjector } from '../shell-integration/injector';
+import { QuitPrepareRequester } from '../quit-prepare-requester';
+import { listRunningProcesses, type RunningProcessEntry } from '../quit-running-processes';
 import { TunnelManager } from '../tunnels/tunnel-manager';
+import { WorkspaceStore } from '../workspace/workspace-store';
 import { registerPtyHandlers } from './handlers/pty';
 import { registerPaneInfoHandlers } from './handlers/pane-info';
 import { registerSettingsHandlers } from './handlers/settings';
 import { registerSshHandlers } from './handlers/ssh';
 import { registerTunnelHandlers } from './handlers/tunnel';
+import { registerQuitHandlers } from './handlers/quit';
 import { registerWindowHandlers } from './handlers/window';
 import { registerWorkspaceHandlers } from './handlers/workspace';
 import { SshConfigManager } from '../ssh-config/manager';
@@ -54,10 +58,21 @@ interface RegisterIpcHandlersOptions {
 
 export interface RegisteredIpcHandlers {
   dispose: () => void;
-  hasActiveTunnelForQuitConfirm: () => boolean;
+  /** Aliases of tunnels whose SSH process is starting or running. */
+  listActiveTunnelAliasesForQuitConfirm: () => string[];
+  /** Running terminal processes with the workspace / tab that currently shows each one. */
+  hasRunningProcessForQuitConfirm: () => boolean;
+  /**
+   * Running terminal processes with the workspace / tab that currently shows each one. Waits
+   * briefly for the renderer to persist pending layout changes first, and never rejects.
+   */
+  listRunningProcessesForQuitConfirm: () => Promise<RunningProcessEntry[]>;
   hotkeyManager: HotkeyManager;
-  paneInfoTracker: PaneInfoTracker;
 }
+
+// Long enough for the renderer to flush a debounced save over local IPC, short enough that a hung
+// renderer does not visibly delay the quit dialog.
+const QUIT_PREPARE_TIMEOUT_MS = 500;
 
 function isWindowAvailable(window: BrowserWindow | null): window is BrowserWindow {
   return window !== null && !window.isDestroyed();
@@ -199,7 +214,23 @@ export function registerIpcHandlers(options: RegisterIpcHandlersOptions): Regist
     getWindow: options.getWindow,
     paneInfoTracker,
   });
-  const disposeWorkspaceHandlers = registerWorkspaceHandlers({ logger: logger.child('workspace') });
+  // Shared with quit confirmation, which resolves a running PTY's pane to its workspace and tab.
+  const workspaceStore = new WorkspaceStore({ logger: logger.child('workspace') });
+  const disposeWorkspaceHandlers = registerWorkspaceHandlers({ workspaceStore });
+  const quitPrepareRequester = new QuitPrepareRequester({
+    send: (payload) => {
+      const window = options.getWindow();
+      if (!isWindowAvailable(window)) {
+        return false;
+      }
+      window.webContents.send(IPC.QUIT_PREPARE_REQUESTED, payload);
+      return true;
+    },
+    timeoutMs: QUIT_PREPARE_TIMEOUT_MS,
+  });
+  const disposeQuitHandlers = registerQuitHandlers({ quitPrepareRequester });
+  const hasRunningProcess = (): boolean =>
+    paneInfoTracker.list().some((info) => info.processActivity === 'running');
   const disposeSshHandlers = registerSshHandlers({ sshConfigManager, sshHostResolver });
   applyRuntimeSettings(settingsStore.get());
   const disposeSettingsHandlers = registerSettingsHandlers({ settingsStore, applyRuntimeSettings });
@@ -215,14 +246,35 @@ export function registerIpcHandlers(options: RegisterIpcHandlersOptions): Regist
   });
 
   return {
-    hasActiveTunnelForQuitConfirm: () =>
-      tunnelManager.list().some((runtimeEntry) => {
-        // `error` is intentionally ignored here because it represents a settled tunnel failure,
-        // not an active SSH process that quit confirmation needs to protect.
-        return runtimeEntry.state.status === 'starting' || runtimeEntry.state.status === 'running';
-      }),
+    listActiveTunnelAliasesForQuitConfirm: () =>
+      tunnelManager
+        .list()
+        .filter((runtimeEntry) => {
+          // `error` is intentionally ignored here because it represents a settled tunnel failure,
+          // not an active SSH process that quit confirmation needs to protect.
+          return (
+            runtimeEntry.state.status === 'starting' || runtimeEntry.state.status === 'running'
+          );
+        })
+        .map((runtimeEntry) => runtimeEntry.alias),
+    hasRunningProcessForQuitConfirm: hasRunningProcess,
+    listRunningProcessesForQuitConfirm: async () => {
+      // Skip the renderer round trip when there is nothing to locate, e.g. `always` mode at rest.
+      if (!hasRunningProcess()) {
+        return [];
+      }
+
+      await quitPrepareRequester.request();
+      return listRunningProcesses({
+        paneInfo: paneInfoTracker.list(),
+        getPaneId: (ptyId) => ptyManager.getPaneId(ptyId),
+        loadWorkspaces: () => workspaceStore.list(),
+        onWorkspaceLoadError: (error) => {
+          logger.warn('Failed to load workspaces for quit confirmation', error);
+        },
+      });
+    },
     hotkeyManager,
-    paneInfoTracker,
     dispose: () => {
       disposePtyHandlers();
       disposePaneInfoHandlers();
@@ -231,6 +283,7 @@ export function registerIpcHandlers(options: RegisterIpcHandlersOptions): Regist
       disposeSettingsHandlers();
       disposeTunnelHandlers();
       disposeWindowHandlers();
+      disposeQuitHandlers();
       hotkeyManager.dispose();
       paneInfoTracker.dispose();
       menuController.dispose();

@@ -213,6 +213,28 @@ describe('PtyManager', () => {
     expect(spawnedEnv['EVERMORE_PANE_ID']).toBe('pane-1');
   });
 
+  it('reports the pane id a live PTY was created for', () => {
+    // Given: one pane-scoped PTY and one PTY created without a pane.
+    const paneScopedId = manager.create({ cwd: '/Users/tester', paneId: 'pane-1' });
+    const paneLessId = manager.create({ cwd: '/Users/tester' });
+
+    // When/Then: only the pane-scoped PTY reports a pane id.
+    expect(manager.getPaneId(paneScopedId)).toBe('pane-1');
+    expect(manager.getPaneId(paneLessId)).toBeUndefined();
+    expect(manager.getPaneId('missing')).toBeUndefined();
+  });
+
+  it('forgets the pane id once the PTY is disposed', () => {
+    // Given: a pane-scoped PTY.
+    const id = manager.create({ cwd: '/Users/tester', paneId: 'pane-1' });
+
+    // When: the PTY is disposed.
+    manager.dispose(id);
+
+    // Then: the disposed PTY no longer resolves to a pane.
+    expect(manager.getPaneId(id)).toBeUndefined();
+  });
+
   it('writes and resizes the active PTY', () => {
     // Given: a live PTY id owned by the manager.
     const id = manager.create({ cwd: '/Users/tester' });

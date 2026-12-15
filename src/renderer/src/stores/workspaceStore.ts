@@ -63,6 +63,11 @@ export interface WorkspaceStoreState {
   isLoading: boolean;
   error: string | null;
   loadWorkspaces: () => Promise<void>;
+  /**
+   * Writes debounced workspace changes immediately and resolves once main has stored them, or
+   * after a failed write has been reported through `error`.
+   */
+  flushPendingPersistence: () => Promise<void>;
   setActiveWorkspace: (id: string) => void;
   /** Activates home once its selection is persisted, so callers can report and retry a failure. */
   openHome: (signal?: AbortSignal) => Promise<Workspace>;
@@ -345,18 +350,29 @@ export function createWorkspaceStore(
       }
 
       persistTimer = globalThis.setTimeout(() => {
+        void persistDirtyWorkspaces();
+      }, delayMs);
+    };
+
+    // Writes every dirty workspace now. Failures are reported through `error` rather than rejected,
+    // so both the debounce timer and an explicit flush can await it without handling errors.
+    const persistDirtyWorkspaces = async (): Promise<void> => {
+      if (persistTimer) {
+        globalThis.clearTimeout(persistTimer);
         persistTimer = null;
-        const workspaceIdsToPersist = new Set(dirtyWorkspaceIds);
-        dirtyWorkspaceIds.clear();
-        const currentWorkspaces = get().workspaces;
-        Promise.all(
+      }
+      const workspaceIdsToPersist = new Set(dirtyWorkspaceIds);
+      dirtyWorkspaceIds.clear();
+      const currentWorkspaces = get().workspaces;
+      try {
+        await Promise.all(
           currentWorkspaces
             .filter((workspace) => workspaceIdsToPersist.has(workspace.id))
             .map((workspace) => getWorkspaceApi().update(toWorkspaceUpdatePayload(workspace))),
-        ).catch((error: unknown) => {
-          set({ error: getErrorMessage(error) });
-        });
-      }, delayMs);
+        );
+      } catch (error: unknown) {
+        set({ error: getErrorMessage(error) });
+      }
     };
 
     const updateWorkspaceState = (workspace: Workspace): Workspace => {
@@ -490,6 +506,7 @@ export function createWorkspaceStore(
             set({ error: getErrorMessage(error) });
           });
       },
+      flushPendingPersistence: (): Promise<void> => persistDirtyWorkspaces(),
       loadWorkspaces: async (): Promise<void> => {
         set({ isLoading: true, error: null });
 

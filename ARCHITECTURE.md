@@ -68,6 +68,9 @@ Adding a method touches the channel name (`src/shared/ipc-channels.ts`), the `Ap
   also check it against main's own list with `assertIpcRequestAllowed`
   (`src/main/ipc/authorization.ts`).
 - Events to the renderer must tolerate a destroyed window, because PTYs and tunnels can outlive it.
+- When main needs the renderer to act before it continues, send a request id and wait for the
+  renderer to invoke an acknowledgement with that id, with a timeout so a hung renderer cannot block
+  main (`src/main/quit-prepare-requester.ts`).
 - Never pass renderer strings to native dialogs; send validated state so main chooses the copy.
 
 ## Where logic goes

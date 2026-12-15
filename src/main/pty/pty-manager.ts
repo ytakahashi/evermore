@@ -11,6 +11,8 @@ import type { PtyCreateOptions, PtyManagerCallbacks, PtyManagerOptions, PtySpawn
 
 interface PtyRecord {
   proc: IPty;
+  /** Persisted pane the renderer created this PTY for; absent when the request named no pane. */
+  paneId?: string;
   disposables: IDisposable[];
   parser: TerminalSignalParser;
 }
@@ -108,6 +110,7 @@ export class PtyManager {
     // the same path. That keeps stale callbacks from writing to a recycled renderer pane later.
     this.ptys.set(id, {
       proc,
+      ...(options.paneId ? { paneId: options.paneId } : {}),
       disposables: [dataDisposable, exitDisposable],
       parser,
     });
@@ -140,6 +143,17 @@ export class PtyManager {
     }
 
     this.ptys.get(id)?.proc.resize(Math.floor(cols), Math.floor(rows));
+  }
+
+  /**
+   * Returns the pane id the PTY was created for, or undefined for unknown or pane-less PTYs.
+   *
+   * The renderer owns the pane-to-PTY mapping and may later move the pane to another tab or
+   * workspace, so callers must resolve the pane's location from current workspace state rather
+   * than caching it at creation time.
+   */
+  public getPaneId(id: string): string | undefined {
+    return this.ptys.get(id)?.paneId;
   }
 
   /**
