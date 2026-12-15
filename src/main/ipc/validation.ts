@@ -16,6 +16,8 @@ interface NumberOptions {
   min?: number;
 }
 
+// The message names only the channel so that rejected renderer input is never echoed into errors or
+// logs.
 function invalidPayload(channel: string): Error {
   return new Error(`Invalid IPC payload for ${channel}`);
 }

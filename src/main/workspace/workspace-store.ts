@@ -247,10 +247,10 @@ function ensureGloballyUniquePaneIds(
 /**
  * Guarantees that every `tab.id` is unique across all persisted workspaces.
  *
- * The renderer mounts every tab of every workspace in a single list keyed by `tab.id` so that a tab
- * keeps its React identity — and therefore its live terminals — when it moves between workspaces
- * (see `MainTerminalArea`). Duplicate tab ids across workspaces would collide as React keys, so they
- * are reassigned here, mirroring the pane-id guarantee. Tab ids are not referenced by layouts, so
+ * Within a workspace, a duplicate would collide as a React key and make id lookups ambiguous. Across
+ * workspaces, a tab keeps its id when it moves, and `createTabCloseRequester` tracks pending
+ * confirmations by tab id alone. Live terminals do not depend on tab ids; they are keyed by `pane.id`
+ * (see {@link ensureGloballyUniquePaneIds}). Tab ids are not referenced by layouts, so
  * only the owning workspace's `activeTabId` needs rewriting alongside the id. The first occurrence
  * keeps its id; later collisions (cross-workspace, or a duplicate within one workspace) get a fresh
  * id.

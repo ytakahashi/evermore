@@ -18,6 +18,10 @@ interface RegisterWindowHandlersOptions {
   ) => Promise<{ canceled: boolean; filePaths: string[] }>;
 }
 
+/**
+ * Accepts only the state needed to select main-owned dialog copy. Do not add renderer-provided
+ * strings (such as tab or workspace names) to this payload: they must not reach native dialogs.
+ */
 function parseConfirmClosePayload(
   payload: unknown,
   channel: string,

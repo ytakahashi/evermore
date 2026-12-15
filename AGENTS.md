@@ -6,7 +6,8 @@ Evermore is a simple terminal workspace for developers, built with Electron and 
 
 The load-bearing constraints in this repository are the `main` / `preload` / `renderer` process
 boundaries, the layer dependency rules, and the IPC contract. [ARCHITECTURE.md](./ARCHITECTURE.md)
-describes the details — read it before changing anything that crosses those boundaries.
+describes the details — read it before changing anything that crosses those boundaries, affects how
+terminals are mounted, or changes which workspace or tab owns a pane.
 
 ## Environment Notes
 
@@ -21,34 +22,31 @@ describes the details — read it before changing anything that crosses those bo
 Compiler and linter settings already enforce the mechanical rules. The conventions below are the
 ones no tool checks.
 
-### Error handling
-
-- If the error is inspected, narrow it with `instanceof Error` before reading error fields.
-- If the error is intentionally ignored, bind it as `_error: unknown` and explain why in a comment.
-
 ### Code Comments
 
-- Add JSDoc to exported functions, classes, and hooks.
-- Comments should explain intent, constraints, design decisions, or implementation background.
-- Avoid comments that merely restate what the next line of code does.
-- Add inline comments for non-obvious lifecycle, IPC, async, platform, or cleanup behavior where the
-  reason would not be clear from the code alone.
+- Comment on what the code cannot show: intent, constraints, and the reason behind non-obvious
+  lifecycle, IPC, async, platform, cleanup, or ignored-error behavior. Do not restate the code.
+- Give exported functions, classes, and hooks a JSDoc comment, matching the density and style of the
+  surrounding code.
+- Document feature behavior and its rationale next to the code that enforces it. Update
+  ARCHITECTURE.md when a process boundary, ownership rule, cross-layer convention, or documented
+  testing convention changes.
 
 ### Testing
 
-- Test tier structure (unit / integration / e2e), directory layout, runner configuration, and
-  architectural invariants are documented in [ARCHITECTURE.md](./ARCHITECTURE.md#testing).
+- Test tiers (unit / integration / e2e) and where each kind of test lives are documented in
+  [ARCHITECTURE.md](./ARCHITECTURE.md#testing).
 - Use **Given / When / Then** style with explicit comment blocks to structure test cases for better
   readability.
 
 ## Implementation Checklist
 
-After completing any code implementation task, ensure the following all pass:
+Code changes are complete when all of these pass. Run them once the work is finished;
+documentation-only changes need only `format`.
 
 ```bash
-pnpm run format    # Oxfmt check passes
-pnpm run lint      # Oxlint check passes
-pnpm run typecheck # TypeScript type checks pass
-pnpm run test      # All test cases pass
-pnpm run build     # Production build succeeds
+pnpm run format # Oxfmt check passes
+pnpm run lint   # Oxlint check passes
+pnpm run test   # All test cases pass
+pnpm run build  # Type checks pass and production build succeeds
 ```

@@ -78,10 +78,17 @@ export interface WorkspaceStoreState {
     preset: AgentPreset,
     signal?: AbortSignal,
   ) => Promise<{ workspaceId: string; tabId: string; paneId: string }>;
-  /** Ends all terminal sessions while retaining the project layout for reopening. */
+  /**
+   * Ends all terminal sessions while retaining the project layout for reopening. PTYs are disposed by
+   * `useTerminal` cleanup when the closed workspace's panes unmount, not by this store or by
+   * persistence.
+   */
   closeWorkspace: (id: string) => void;
   deleteWorkspace: (id: string) => Promise<void>;
-  /** Moves a project optimistically, persisting order immediately without changing selection. */
+  /**
+   * Moves a project optimistically, persisting order immediately without changing selection. A failed
+   * save sets `error` but keeps the new order on screen instead of rolling it back.
+   */
   moveWorkspace: (workspaceId: string, targetWorkspaceId: string, edge: DropEdge) => void;
   renameWorkspace: (id: string, name: string) => void;
   addTab: () => void;
@@ -111,10 +118,10 @@ export interface WorkspaceStoreState {
    * The source's active tab advances by the same rule as a tab close, and both workspaces are
    * persisted in a single update.
    *
-   * The moved panes keep their runtime `ptyId` on purpose. `MainTerminalArea` mounts every tab in a
-   * single list keyed by `tab.id`, so a moved tab keeps its React identity and its terminals are not
-   * unmounted — the live PTY survives the move. Carrying `ptyId` here keeps the moved pane in sync
-   * with that still-running terminal; dropping it would desync the pane from its live PTY.
+   * The moved panes keep their runtime `ptyId` on purpose. `MainTerminalArea` mounts every pane in
+   * one flat list keyed by `pane.id`, so moved panes keep their React identity and their terminals
+   * are not unmounted — the live PTY survives the move. Carrying `ptyId` here keeps each moved pane
+   * in sync with that still-running terminal; dropping it would desync the pane from its live PTY.
    */
   moveTabToWorkspace: (
     sourceWorkspaceId: string,

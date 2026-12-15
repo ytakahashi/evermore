@@ -30,6 +30,10 @@ interface PtyResizePayload {
   rows: number;
 }
 
+/**
+ * Rebuilds the request from its public fields. Forwarding the payload itself would let the renderer
+ * set internal `PtyCreateOptions` such as `shell` and `env`, and so choose what main executes.
+ */
 function readPtyCreatePayload(payload: unknown): PtyCreateRequest {
   const object = readObject(payload, IPC.PTY_CREATE);
   const cwd = readStringField(object, 'cwd', IPC.PTY_CREATE, {
