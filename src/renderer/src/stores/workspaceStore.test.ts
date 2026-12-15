@@ -379,6 +379,38 @@ describe('workspaceStore', () => {
     vi.useRealTimers();
   });
 
+  it('persists pending changes immediately when flushed', async () => {
+    // Given: a workspace update still waiting for its debounce timer.
+    vi.useFakeTimers();
+    const useStore = createWorkspaceStore({ workspaceApi, debounceMs: 50, now: () => now });
+    await useStore.getState().loadWorkspaces();
+    const renamed = { ...workspace, name: 'Renamed' };
+    useStore.getState().updateWorkspace(renamed);
+
+    // When: pending persistence is flushed before the timer fires.
+    await useStore.getState().flushPendingPersistence();
+
+    // Then: the update is written once, and the cancelled timer does not write it again.
+    expect(workspaceApi.update).toHaveBeenCalledWith({ ...renamed, updatedAt: now });
+    await vi.advanceTimersByTimeAsync(50);
+    expect(workspaceApi.update).toHaveBeenCalledOnce();
+    vi.useRealTimers();
+  });
+
+  it('reports a failed flush through the store error without rejecting', async () => {
+    // Given: a pending update that main will reject.
+    workspaceApi.update = vi.fn(() => Promise.reject(new Error('disk full')));
+    const useStore = createWorkspaceStore({ workspaceApi, debounceMs: 50, now: () => now });
+    await useStore.getState().loadWorkspaces();
+    useStore.getState().updateWorkspace({ ...workspace, name: 'Renamed' });
+
+    // When: pending persistence is flushed.
+    await useStore.getState().flushPendingPersistence();
+
+    // Then: the failure is recorded on the store.
+    expect(useStore.getState().error).toBe('disk full');
+  });
+
   it('updates pane cwd immediately and persists it after the cwd debounce interval', async () => {
     // Given: a loaded workspace store using the longer cwd debounce window.
     vi.useFakeTimers();

@@ -104,6 +104,15 @@ export interface Api {
     pickDirectory: () => Promise<string | null>;
     onFullScreenChanged: (cb: (isFullScreen: boolean) => void) => () => void;
   };
+  quit: {
+    /**
+     * Subscribes to main's request to persist debounced renderer state before it builds the quit
+     * confirmation. The subscriber must call `completePrepare` with the same `requestId` once done;
+     * main stops waiting after a short timeout either way.
+     */
+    onPrepareRequested: (cb: (payload: { requestId: string }) => void) => () => void;
+    completePrepare: (payload: { requestId: string }) => Promise<void>;
+  };
   shortcuts: {
     /**
      * Subscribes to keyboard shortcut invocations dispatched from the main-process application

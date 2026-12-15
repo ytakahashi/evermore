@@ -83,6 +83,10 @@ describe('App', () => {
         shortcuts: {
           onInvoke: vi.fn(() => vi.fn()),
         },
+        quit: {
+          onPrepareRequested: vi.fn(() => vi.fn()),
+          completePrepare: vi.fn(() => Promise.resolve()),
+        },
       } as unknown as Window['api'],
     });
   });

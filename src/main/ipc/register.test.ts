@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { IPC } from '../../shared/ipc-channels';
 import type { PaneRuntimeSignal } from '../../shared/pane-runtime-signal';
 import { DEFAULT_APP_SETTINGS } from '../../shared/settings-defaults';
-import type { AppSettings } from '../../shared/types';
+import type { AppSettings, PaneRuntimeInfo, Workspace } from '../../shared/types';
 import type { PtyManagerCallbacks } from '../pty/types';
 import type { SettingsStore } from '../settings/settings-store';
 import type {
@@ -12,6 +12,7 @@ import type {
   TunnelRuntimeState,
   TunnelStatusChangedEvent,
 } from '../tunnels/types';
+import { registerQuitHandlers } from './handlers/quit';
 import { registerIpcHandlers } from './register';
 
 const disposeMocks = vi.hoisted(() => ({
@@ -19,6 +20,7 @@ const disposeMocks = vi.hoisted(() => ({
   paneInfoTrackerDispose: vi.fn(),
   ptyHandlers: vi.fn(),
   paneInfoHandlers: vi.fn(),
+  quitHandlers: vi.fn(),
   settingsHandlers: vi.fn(),
   sshHandlers: vi.fn(),
   tunnelHandlers: vi.fn(),
@@ -27,6 +29,7 @@ const disposeMocks = vi.hoisted(() => ({
 }));
 
 const paneInfoTrackerMock = vi.hoisted(() => ({
+  list: vi.fn<() => PaneRuntimeInfo[]>(() => []),
   applySignal: vi.fn<(ptyId: string, signal: PaneRuntimeSignal) => void>(),
   notifyUserInput: vi.fn<(ptyId: string) => void>(),
   register: vi.fn<(ptyId: string, shellPid: number, cwd: string) => void>(),
@@ -35,6 +38,11 @@ const paneInfoTrackerMock = vi.hoisted(() => ({
 
 const ptyManagerMock = vi.hoisted(() => ({
   callbacks: undefined as PtyManagerCallbacks | undefined,
+  getPaneId: vi.fn<(ptyId: string) => string | undefined>(() => undefined),
+}));
+
+const workspaceStoreMock = vi.hoisted(() => ({
+  list: vi.fn<() => Workspace[]>(() => []),
 }));
 
 const shellIntegrationInjectorMock = vi.hoisted(() => ({
@@ -75,7 +83,7 @@ vi.mock('../pane-info/pane-info-tracker', () => ({
     return {
       applySignal: paneInfoTrackerMock.applySignal,
       dispose: disposeMocks.paneInfoTrackerDispose,
-      list: vi.fn(() => []),
+      list: paneInfoTrackerMock.list,
       notifyUserInput: paneInfoTrackerMock.notifyUserInput,
       register: paneInfoTrackerMock.register,
       setPollIntervalMs: vi.fn(),
@@ -87,7 +95,7 @@ vi.mock('../pane-info/pane-info-tracker', () => ({
 vi.mock('../pty/pty-manager', () => ({
   PtyManager: vi.fn().mockImplementation(function (options: { callbacks: PtyManagerCallbacks }) {
     ptyManagerMock.callbacks = options.callbacks;
-    return {};
+    return { getPaneId: ptyManagerMock.getPaneId };
   }),
 }));
 
@@ -144,6 +152,10 @@ vi.mock('./handlers/pane-info', () => ({
   registerPaneInfoHandlers: vi.fn(() => disposeMocks.paneInfoHandlers),
 }));
 
+vi.mock('./handlers/quit', () => ({
+  registerQuitHandlers: vi.fn(() => disposeMocks.quitHandlers),
+}));
+
 vi.mock('./handlers/settings', () => ({
   registerSettingsHandlers: vi.fn(() => disposeMocks.settingsHandlers),
 }));
@@ -162,6 +174,12 @@ vi.mock('./handlers/window', () => ({
 
 vi.mock('./handlers/workspace', () => ({
   registerWorkspaceHandlers: vi.fn(() => disposeMocks.workspaceHandlers),
+}));
+
+vi.mock('../workspace/workspace-store', () => ({
+  WorkspaceStore: vi.fn().mockImplementation(function () {
+    return { list: workspaceStoreMock.list };
+  }),
 }));
 
 vi.mock('../menu/menu-controller', () => ({
@@ -211,6 +229,11 @@ describe('registerIpcHandlers', () => {
     paneInfoTrackerMock.notifyUserInput.mockClear();
     paneInfoTrackerMock.register.mockClear();
     paneInfoTrackerMock.unregister.mockClear();
+    paneInfoTrackerMock.list.mockReset();
+    paneInfoTrackerMock.list.mockReturnValue([]);
+    ptyManagerMock.getPaneId.mockReset();
+    workspaceStoreMock.list.mockReset();
+    workspaceStoreMock.list.mockReturnValue([]);
     ptyManagerMock.callbacks = undefined;
     shellIntegrationInjectorMock.setAutoInject.mockClear();
     shellIntegrationInjectorMock.envExtrasForShell.mockClear();
@@ -246,12 +269,12 @@ describe('registerIpcHandlers', () => {
   });
 
   it.each([
-    { status: 'starting' as const, expected: true },
-    { status: 'running' as const, expected: true },
-    { status: 'stopped' as const, expected: false },
-    { status: 'error' as const, expected: false },
+    { status: 'starting' as const, expected: ['dev'] },
+    { status: 'running' as const, expected: ['dev'] },
+    { status: 'stopped' as const, expected: [] },
+    { status: 'error' as const, expected: [] },
   ])(
-    'reports hasActiveTunnelForQuitConfirm=$expected when a tunnel is $status',
+    'lists active tunnel aliases as $expected when a tunnel is $status',
     ({ status, expected }) => {
       // Given: TunnelManager.list() reports a single tunnel in the target status.
       tunnelManagerMock.list.mockReturnValue([
@@ -266,11 +289,11 @@ describe('registerIpcHandlers', () => {
       });
 
       // When/Then: only starting/running statuses request a quit confirmation.
-      expect(handlers.hasActiveTunnelForQuitConfirm()).toBe(expected);
+      expect(handlers.listActiveTunnelAliasesForQuitConfirm()).toEqual(expected);
     },
   );
 
-  it('reports hasActiveTunnelForQuitConfirm=true when any tunnel is starting or running', () => {
+  it('lists only starting or running tunnels among mixed statuses', () => {
     // Given: a mix of stopped, error, and running tunnels in the runtime list.
     tunnelManagerMock.list.mockReturnValue([
       { alias: 'a', state: { status: 'stopped', recentLogs: [] } },
@@ -282,20 +305,116 @@ describe('registerIpcHandlers', () => {
       settingsStore: createSettingsStore() as unknown as SettingsStore,
     });
 
-    // When/Then: at least one running tunnel is enough to require confirmation.
-    expect(handlers.hasActiveTunnelForQuitConfirm()).toBe(true);
+    // When/Then: settled tunnels are left out of the quit confirmation.
+    expect(handlers.listActiveTunnelAliasesForQuitConfirm()).toEqual(['c']);
   });
 
-  it('reports hasActiveTunnelForQuitConfirm=false when no tunnels are present', () => {
-    // Given: TunnelManager.list() returns an empty runtime snapshot.
-    tunnelManagerMock.list.mockReturnValue([]);
+  it('resolves running processes to the workspace and tab that own their pane', async () => {
+    // Given: a running PTY created for a pane saved in a workspace layout.
+    paneInfoTrackerMock.list.mockReturnValue([
+      {
+        ptyId: 'pty-1',
+        processActivity: 'running',
+        foregroundCommand: 'pnpm run dev',
+        foregroundSession: { kind: 'other' },
+        integration: { shell: false, protocols: [], lastSequenceAt: 0, stale: false },
+        observedAt: 1,
+      },
+    ]);
+    ptyManagerMock.getPaneId.mockImplementation((ptyId) =>
+      ptyId === 'pty-1' ? 'pane-1' : undefined,
+    );
+    workspaceStoreMock.list.mockReturnValue([
+      {
+        id: 'ws-1',
+        name: 'evermore',
+        kind: 'project',
+        isOpen: true,
+        rootPath: '/Users/tester/evermore',
+        tabs: [
+          {
+            id: 'tab-1',
+            name: 'server',
+            isCustomName: true,
+            layout: { type: 'leaf', paneId: 'pane-1' },
+            activePaneId: 'pane-1',
+          },
+        ],
+        panes: [{ id: 'pane-1', cwd: '/Users/tester/evermore' }],
+        activeTabId: 'tab-1',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
     const handlers = registerIpcHandlers({
       getWindow: () => null,
       settingsStore: createSettingsStore() as unknown as SettingsStore,
     });
 
-    // When/Then: there is nothing to confirm against.
-    expect(handlers.hasActiveTunnelForQuitConfirm()).toBe(false);
+    // When: quit confirmation asks for the running processes without a renderer to flush.
+    const entries = await handlers.listRunningProcessesForQuitConfirm();
+
+    // Then: main joins runtime info, the PTY's pane id, and its own workspace store.
+    expect(handlers.hasRunningProcessForQuitConfirm()).toBe(true);
+    expect(entries).toEqual([
+      { command: 'pnpm run dev', location: { workspaceName: 'evermore', tabName: 'server' } },
+    ]);
+  });
+
+  it('asks the renderer to persist pending layouts before locating running processes', async () => {
+    // Given: a running pane and an available renderer window.
+    paneInfoTrackerMock.list.mockReturnValue([
+      {
+        ptyId: 'pty-1',
+        processActivity: 'running',
+        foregroundSession: { kind: 'other' },
+        integration: { shell: false, protocols: [], lastSequenceAt: 0, stale: false },
+        observedAt: 1,
+      },
+    ]);
+    ptyManagerMock.getPaneId.mockReturnValue('pane-1');
+    const window = createWindowMock();
+    const handlers = registerIpcHandlers({
+      getWindow: () => window as unknown as BrowserWindow,
+      settingsStore: createSettingsStore() as unknown as SettingsStore,
+    });
+
+    // When: quit confirmation asks for running processes.
+    const pending = handlers.listRunningProcessesForQuitConfirm();
+
+    // Then: the renderer is asked to prepare before workspaces are read.
+    expect(window.webContents.send).toHaveBeenCalledWith(IPC.QUIT_PREPARE_REQUESTED, {
+      requestId: expect.any(String),
+    });
+    expect(workspaceStoreMock.list).not.toHaveBeenCalled();
+    const [, payload] = window.webContents.send.mock.calls.find(
+      ([channel]) => channel === IPC.QUIT_PREPARE_REQUESTED,
+    ) as [string, { requestId: string }];
+    // Once the renderer acknowledges, the stored layouts are read.
+    const requester = vi.mocked(registerQuitHandlers).mock.calls.at(-1)?.[0].quitPrepareRequester;
+    requester?.complete(payload.requestId);
+    await pending;
+    expect(workspaceStoreMock.list).toHaveBeenCalledOnce();
+  });
+
+  it('skips the renderer round trip when nothing is running', async () => {
+    // Given: only idle panes and an available renderer window.
+    const window = createWindowMock();
+    const handlers = registerIpcHandlers({
+      getWindow: () => window as unknown as BrowserWindow,
+      settingsStore: createSettingsStore() as unknown as SettingsStore,
+    });
+
+    // When: quit confirmation asks for running processes.
+    const entries = await handlers.listRunningProcessesForQuitConfirm();
+
+    // Then: nothing is sent to the renderer.
+    expect(entries).toEqual([]);
+    expect(handlers.hasRunningProcessForQuitConfirm()).toBe(false);
+    expect(window.webContents.send).not.toHaveBeenCalledWith(
+      IPC.QUIT_PREPARE_REQUESTED,
+      expect.anything(),
+    );
   });
 
   it('forwards PTY signals to the pane info tracker', () => {
